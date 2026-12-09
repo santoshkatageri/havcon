@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_repo: str = ""
     github_base_branch: str = "main"
+    github_env_dir: str = ""  # optional prefix in the GitOps repo, e.g. envs/prod-aws
 
 
 settings = Settings()

@@ -1,5 +1,8 @@
+from pathlib import PurePosixPath
 from typing import Any
+
 from github import Github
+
 from src.config import settings
 
 
@@ -14,7 +17,14 @@ def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> 
     branch_name = f"kubenivarak/rightsize-{proposal['namespace']}-{proposal['deployment_name']}-{proposal['thread_id']}"
     repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=base_ref.object.sha)
 
-    file_path = proposal["file_path"]
+    file_path = proposal["file_path"].lstrip("/")
+    if settings.github_env_dir:
+        prefix = settings.github_env_dir.strip("/")
+        file_path = str(PurePosixPath(prefix) / file_path)
+
+    # Block path traversal / absolute paths before writing to the GitOps repo.
+    if file_path.startswith("/") or ".." in PurePosixPath(file_path).parts:
+        raise ValueError(f"Unsafe file_path for GitHub PR: {file_path}")
     patch_note = (
         f"# KubeNivarak Proposed Patch (Approved by {approved_by})\n"
         f"{proposal['proposed_yaml_patch']}\n"

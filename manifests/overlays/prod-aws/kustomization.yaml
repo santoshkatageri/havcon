@@ -20,7 +20,8 @@ configMapGenerator:
     # Must match the base ConfigMap's namespace or the merge cannot find it.
     namespace: kubenivarak
     literals:
-      - GITHUB_REPO=santoshkatageri/gitops-prod-aws
+      - GITHUB_REPO=santoshkatageri/ship-boring-ops
+      - GITHUB_ENV_DIR=envs/prod-aws
       - SLACK_ALERT_CHANNEL=#kn-prod-aws
       - WATCHER_COOLDOWN_SECONDS=900
 

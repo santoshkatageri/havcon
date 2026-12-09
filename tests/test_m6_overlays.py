@@ -98,7 +98,7 @@ def test_overlay_applies_its_own_config_values(env: str):
     config = next(d for d in docs if d["kind"] == "ConfigMap")
     data = config["data"]
 
-    assert data["GITHUB_REPO"].startswith("santoshkatageri/gitops-")
+    assert data["GITHUB_REPO"] == "santoshkatageri/ship-boring-ops"
     assert data["SLACK_ALERT_CHANNEL"].startswith("#kn-")
     # Inherited from base, not overridden: the safety switch must survive every overlay.
     assert data["KUBENIVARAK_ALLOW_UNSIGNED"] == "0"
@@ -116,10 +116,15 @@ def test_overlay_rewrites_the_ingress_host(env: str):
 
 
 @_needs_kustomize()
-def test_environments_do_not_share_a_gitops_repo():
+def test_environments_share_one_gitops_repo_but_use_distinct_folders():
     repos = set()
+    env_dirs = set()
     for env in ENVIRONMENTS:
         docs = _render(env)
         config = next(d for d in docs if d["kind"] == "ConfigMap")
         repos.add(config["data"]["GITHUB_REPO"])
-    assert len(repos) == len(ENVIRONMENTS), f"environments share a GitOps repo: {repos}"
+        env_dirs.add(config["data"]["GITHUB_ENV_DIR"])
+
+    assert repos == {"santoshkatageri/ship-boring-ops"}
+    assert len(env_dirs) == len(ENVIRONMENTS), f"environment folders are not unique: {env_dirs}"
+    assert all(d.startswith("envs/") for d in env_dirs)

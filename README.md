@@ -84,7 +84,7 @@ kubectl diff -k manifests/overlays/prod-aws          # preview the change
 `kubectl apply -f manifests/` no longer works: the manifests live in `manifests/base/` and are only
 complete once an overlay is applied on top. Use `-k` against an overlay.
 
-Each overlay sets its own image tag, GitOps repo, Slack channel, watcher schedule and ingress host.
+Each overlay sets its own image tag, GitOps folder (`GITHUB_ENV_DIR`), Slack channel, watcher schedule and ingress host.
 The namespace stays `kubenivarak` everywhere because each environment is its own cluster.
 
 ## Deploy the gateway and watcher in-cluster
@@ -108,6 +108,8 @@ kubectl -n kubenivarak create secret generic kubenivarak-secrets \
   --from-literal=SLACK_SIGNING_SECRET="<slack-signing-secret>" \
   --from-literal=GITHUB_TOKEN="<github-token>" \
   --from-literal=OPENAI_API_KEY="<openai-key>"
+
+# GITHUB_REPO and GITHUB_ENV_DIR are non-secret and come from each overlay ConfigMap.
 ```
 
 What gets created:
@@ -126,7 +128,7 @@ Point Slack's Event Subscriptions at `https://<overlay-host>/slack/events` and I
 ## Optional Slack + GitHub wiring
 
 - `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`
-- `GITHUB_TOKEN`, `GITHUB_REPO`, `GITHUB_BASE_BRANCH`
+- `GITHUB_TOKEN`, `GITHUB_REPO`, `GITHUB_BASE_BRANCH`, `GITHUB_ENV_DIR`
 
 Start API:
 ```bash

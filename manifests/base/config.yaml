@@ -28,5 +28,7 @@ data:
 
   # The GitOps repository that approved remediations open pull requests against.
   # This is the deployment repository, not KubeNivarak's own source repository.
-  GITHUB_REPO: "santoshkatageri/k8s-gitops"
+  GITHUB_REPO: "santoshkatageri/ship-boring-ops"
   GITHUB_BASE_BRANCH: "main"
+  # Per-environment folder inside the shared GitOps repo. Overlays set this.
+  GITHUB_ENV_DIR: "envs/dev-kubekloud"
