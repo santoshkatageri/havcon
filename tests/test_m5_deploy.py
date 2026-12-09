@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-MANIFESTS = Path("manifests")
+MANIFESTS = Path("manifests/base")
 NAMESPACE = "kubenivarak"
 SERVICE_ACCOUNT = "kubenivarak-agent"
 CONFIG_MAP = "kubenivarak-config"

@@ -53,9 +53,7 @@ export KUBENIVARAK_PG_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' |
 ## Optional real Kubernetes + OpenCost
 
 ```bash
-kubectl apply -f manifests/rbac-readonly.yaml
-kubectl apply -f manifests/mcp-servers.yaml
-kubectl apply -f manifests/opencost.yaml
+kubectl apply -k manifests/overlays/dev-kubekloud
 ```
 
 Set:
@@ -63,21 +61,45 @@ Set:
 - `KUBENIVARAK_COST=opencost`
 - `K8S_MCP_URL`, `OPENCOST_MCP_URL`, `OPENCOST_API_URL`
 
+## Environments (Kustomize)
+
+`manifests/base/` holds everything every environment shares. `manifests/overlays/<env>/` holds only
+the differences. Nothing is duplicated between environments.
+
+| Overlay | Cluster | Namespace | Watcher |
+|:--|:--|:--|:--|
+| `prod-aws` | AWS account 1 | `kubenivarak` | every 5 min |
+| `staging-aws` | AWS account 2 | `kubenivarak` | every 10 min |
+| `prod-gcp` | GCP account | `kubenivarak` | every 5 min |
+| `dev-kubekloud` | KubeKloud dev | `kubenivarak` | every 30 min |
+
+Render and apply:
+
+```bash
+kustomize build manifests/overlays/prod-aws          # inspect what would be applied
+kubectl apply -k manifests/overlays/prod-aws         # apply it
+kubectl diff -k manifests/overlays/prod-aws          # preview the change
+```
+
+`kubectl apply -f manifests/` no longer works: the manifests live in `manifests/base/` and are only
+complete once an overlay is applied on top. Use `-k` against an overlay.
+
+Each overlay sets its own image tag, GitOps repo, Slack channel, watcher schedule and ingress host.
+The namespace stays `kubenivarak` everywhere because each environment is its own cluster.
+
 ## Deploy the gateway and watcher in-cluster
 
-Build and push the image first, then apply the workloads:
+Build and push the image first, then apply an overlay:
 
 ```bash
 docker build -t ghcr.io/santoshkatageri/kubenivarak:0.1.0 .
 docker push ghcr.io/santoshkatageri/kubenivarak:0.1.0
 
-kubectl apply -f manifests/config.yaml
-kubectl apply -f manifests/gateway.yaml
-kubectl apply -f manifests/watcher-cronjob.yaml
+kubectl apply -k manifests/overlays/prod-aws
 ```
 
-Create the credentials Secret out of band; `manifests/secret.example.yaml` is an empty template and is
-not applied above:
+Create the credentials Secret out of band; `manifests/base/secret.example.yaml` is an empty template
+and is not part of any overlay:
 
 ```bash
 kubectl -n kubenivarak create secret generic kubenivarak-secrets \
@@ -95,11 +117,11 @@ What gets created:
 | `ConfigMap/kubenivarak-config` | Non-secret settings, `KUBENIVARAK_ALLOW_UNSIGNED=0` |
 | `Deployment/kubenivarak-gateway` | FastAPI on `:8000`, one replica, `/healthz` probes |
 | `Service/kubenivarak-gateway` | ClusterIP `:80` to the container's `http` port |
-| `Ingress/kubenivarak-gateway` | `/slack` and `/healthz` over TLS; edit the host and TLS secret |
-| `CronJob/kubenivarak-watcher` | `python -m src.workflows.watcher --once` every 5 minutes |
+| `Ingress/kubenivarak-gateway` | `/slack` and `/healthz` over TLS; host comes from the overlay |
+| `CronJob/kubenivarak-watcher` | `python -m src.workflows.watcher --once`, schedule from the overlay |
 
-Point Slack's Event Subscriptions at `https://<your-host>/slack/events` and Interactivity at
-`https://<your-host>/slack/actions` once the ingress has a certificate.
+Point Slack's Event Subscriptions at `https://<overlay-host>/slack/events` and Interactivity at
+`https://<overlay-host>/slack/actions` once the ingress has a certificate.
 
 ## Optional Slack + GitHub wiring
 

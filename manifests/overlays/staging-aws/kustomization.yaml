@@ -1,0 +1,47 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Staging on AWS account 2.
+# Only the differences from base live here; everything else is inherited.
+resources:
+  - ../../base
+
+# The namespace stays `kubenivarak` in every environment on purpose: each environment is its
+# own cluster, so there is nothing to collide with, and the ClusterRoleBinding subject keeps
+# pointing at the right service account without extra patching.
+
+images:
+  - name: ghcr.io/santoshkatageri/kubenivarak
+    newTag: "0.1.0"
+
+configMapGenerator:
+  - name: kubenivarak-config
+    behavior: merge
+    # Must match the base ConfigMap's namespace or the merge cannot find it.
+    namespace: kubenivarak
+    literals:
+      - GITHUB_REPO=santoshkatageri/gitops-staging-aws
+      - SLACK_ALERT_CHANNEL=#kn-staging-aws
+      - WATCHER_COOLDOWN_SECONDS=600
+
+patches:
+  - target:
+      kind: Ingress
+      name: kubenivarak-gateway
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: kn-staging-aws.example.com
+      - op: replace
+        path: /spec/tls/0/secretName
+        value: kn-staging-aws-example-com-tls
+      - op: replace
+        path: /spec/rules/0/host
+        value: kn-staging-aws.example.com
+  - target:
+      kind: CronJob
+      name: kubenivarak-watcher
+    patch: |-
+      - op: replace
+        path: /spec/schedule
+        value: "*/10 * * * *"

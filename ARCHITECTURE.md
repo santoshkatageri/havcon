@@ -197,19 +197,24 @@ production deployment should assert on the store type rather than trust silence.
 ## 8. Deployment topology
 
 ```
-namespace: kubenivarak
+namespace: kubenivarak                     (same name in every environment; each is its own cluster)
   ServiceAccount  kubenivarak-agent        <- used by both workloads
   ClusterRole     kubenivarak-readonly     <- get/list/watch only
-  RoleBinding     kubenivarak-readonly-binding
-  ConfigMap       kubenivarak-config       <- manifests/config.yaml
-  Secret          kubenivarak-secrets      <- manifests/secret.example.yaml (template, empty)
-  Deployment      opencost                 <- manifests/opencost.yaml
-  Deployment      mcp-servers              <- manifests/mcp-servers.yaml (k8s + opencost MCP)
-  Deployment      gateway                  <- manifests/gateway.yaml, uvicorn on :8000
+  ClusterRoleBinding kubenivarak-readonly-binding
+  ConfigMap       kubenivarak-config       <- manifests/base/config.yaml
+  Secret          kubenivarak-secrets      <- manifests/base/secret.example.yaml (template, empty)
+  Deployment      opencost                 <- manifests/base/opencost.yaml
+  Deployment      mcp-servers              <- manifests/base/mcp-servers.yaml (k8s + opencost MCP)
+  Deployment      gateway                  <- manifests/base/gateway.yaml, uvicorn on :8000
   Service         kubenivarak-gateway      <- ClusterIP :80 -> targetPort http
   Ingress         kubenivarak-gateway      <- /slack and /healthz over TLS
-  CronJob         watcher                  <- manifests/watcher-cronjob.yaml, --once every 5m
+  CronJob         watcher                  <- manifests/base/watcher-cronjob.yaml, --once
 ```
+
+`manifests/base/` is the single source of truth; `manifests/overlays/{prod-aws,staging-aws,prod-gcp,
+dev-kubekloud}/` carry only the per-environment differences: image tag, GitOps repo, Slack channel,
+watcher schedule and ingress host. `kubectl apply -k manifests/overlays/<env>` renders and applies one
+environment. Nothing is copied between environments, so a fix in base reaches all four.
 
 The gateway needs a public HTTPS ingress because Slack posts to `/slack/events` and `/slack/actions`.
 The watcher is a batch process, so a CronJob fits better than a long-lived loop; the CLI implements

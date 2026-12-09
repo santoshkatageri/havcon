@@ -4,7 +4,7 @@ import yaml
 
 
 def test_m1_readonly_rbac_has_zero_write_verbs():
-    rbac_path = Path("manifests/rbac-readonly.yaml")
+    rbac_path = Path("manifests/base/rbac-readonly.yaml")
     docs = list(yaml.safe_load_all(rbac_path.read_text()))
     cluster_role = next(d for d in docs if d["kind"] == "ClusterRole")
 
@@ -24,7 +24,7 @@ def test_m1_sql_schema_defines_pgmq_and_audit_logs():
 
 
 def test_m1_opencost_manifest_exists_and_uses_kubenivarak_namespace():
-    doc_text = Path("manifests/opencost.yaml").read_text()
+    doc_text = Path("manifests/base/opencost.yaml").read_text()
     docs = list(yaml.safe_load_all(doc_text))
     dep = next(d for d in docs if d["kind"] == "Deployment")
     svc = next(d for d in docs if d["kind"] == "Service")

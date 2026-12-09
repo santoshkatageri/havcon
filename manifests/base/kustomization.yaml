@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Base: the manifests every environment shares. Overlays never edit these files.
+#
+# Render an environment with:   kustomize build manifests/overlays/<env>
+# Apply an environment with:    kubectl apply -k manifests/overlays/<env>
+#
+# Apply an overlay, not this base directly: the base still carries placeholder hosts and
+# the default image tag, which the overlays replace.
+resources:
+  - rbac-readonly.yaml
+  - config.yaml
+  - gateway.yaml
+  - watcher-cronjob.yaml
+  - opencost.yaml
+  - mcp-servers.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: kubenivarak
+    includeSelectors: false
