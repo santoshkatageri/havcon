@@ -1,0 +1,103 @@
+# Crash watcher as a scheduled batch job.
+#
+# The CLI implements `--once` only (continuous mode exits with an error), so a CronJob is the
+# correct shape: each run scans the cluster, dedupes against WATCHER_COOLDOWN_SECONDS, and exits.
+# Dedupe state is in-process, so the cooldown only holds within a single run; the queue and the
+# audit trail are what make repeated runs safe.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kubenivarak-watcher
+  namespace: kubenivarak
+  labels:
+    app: kubenivarak-watcher
+    app.kubernetes.io/name: kubenivarak
+    app.kubernetes.io/component: watcher
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  suspend: false
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app: kubenivarak-watcher
+        app.kubernetes.io/name: kubenivarak
+        app.kubernetes.io/component: watcher
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app: kubenivarak-watcher
+            app.kubernetes.io/name: kubenivarak
+            app.kubernetes.io/component: watcher
+        spec:
+          restartPolicy: Never
+          serviceAccountName: kubenivarak-agent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: watcher
+              image: ghcr.io/santoshkatageri/kubenivarak:0.1.0
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "src.workflows.watcher"]
+              args: ["--once"]
+              envFrom:
+                - configMapRef:
+                    name: kubenivarak-config
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: kubenivarak-secrets
+                      key: DATABASE_URL
+                - name: SLACK_BOT_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: kubenivarak-secrets
+                      key: SLACK_BOT_TOKEN
+                - name: SLACK_SIGNING_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: kubenivarak-secrets
+                      key: SLACK_SIGNING_SECRET
+                - name: GITHUB_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: kubenivarak-secrets
+                      key: GITHUB_TOKEN
+                - name: OPENAI_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: kubenivarak-secrets
+                      key: OPENAI_API_KEY
+                      optional: true
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "512Mi"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

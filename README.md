@@ -63,6 +63,44 @@ Set:
 - `KUBENIVARAK_COST=opencost`
 - `K8S_MCP_URL`, `OPENCOST_MCP_URL`, `OPENCOST_API_URL`
 
+## Deploy the gateway and watcher in-cluster
+
+Build and push the image first, then apply the workloads:
+
+```bash
+docker build -t ghcr.io/santoshkatageri/kubenivarak:0.1.0 .
+docker push ghcr.io/santoshkatageri/kubenivarak:0.1.0
+
+kubectl apply -f manifests/config.yaml
+kubectl apply -f manifests/gateway.yaml
+kubectl apply -f manifests/watcher-cronjob.yaml
+```
+
+Create the credentials Secret out of band; `manifests/secret.example.yaml` is an empty template and is
+not applied above:
+
+```bash
+kubectl -n kubenivarak create secret generic kubenivarak-secrets \
+  --from-literal=DATABASE_URL="postgresql://user:password@postgres:5432/kubenivarak" \
+  --from-literal=SLACK_BOT_TOKEN="<slack-bot-token>" \
+  --from-literal=SLACK_SIGNING_SECRET="<slack-signing-secret>" \
+  --from-literal=GITHUB_TOKEN="<github-token>" \
+  --from-literal=OPENAI_API_KEY="<openai-key>"
+```
+
+What gets created:
+
+| Object | Purpose |
+|:--|:--|
+| `ConfigMap/kubenivarak-config` | Non-secret settings, `KUBENIVARAK_ALLOW_UNSIGNED=0` |
+| `Deployment/kubenivarak-gateway` | FastAPI on `:8000`, one replica, `/healthz` probes |
+| `Service/kubenivarak-gateway` | ClusterIP `:80` to the container's `http` port |
+| `Ingress/kubenivarak-gateway` | `/slack` and `/healthz` over TLS; edit the host and TLS secret |
+| `CronJob/kubenivarak-watcher` | `python -m src.workflows.watcher --once` every 5 minutes |
+
+Point Slack's Event Subscriptions at `https://<your-host>/slack/events` and Interactivity at
+`https://<your-host>/slack/actions` once the ingress has a certificate.
+
 ## Optional Slack + GitHub wiring
 
 - `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`

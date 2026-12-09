@@ -1,0 +1,180 @@
+# Slack Human-in-the-Loop gateway: FastAPI on :8000 serving /healthz, /slack/events, /slack/actions.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubenivarak-gateway
+  namespace: kubenivarak
+  labels:
+    app: kubenivarak-gateway
+    app.kubernetes.io/name: kubenivarak
+    app.kubernetes.io/component: gateway
+spec:
+  # Deliberately one replica: the double-click guard in src/api/slack_webhook.py is an
+  # in-process set, so a second replica would let the same button click through twice.
+  # Scale out only after moving that guard into the database.
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: kubenivarak-gateway
+  template:
+    metadata:
+      labels:
+        app: kubenivarak-gateway
+        app.kubernetes.io/name: kubenivarak
+        app.kubernetes.io/component: gateway
+      annotations:
+        prometheus.io/scrape: "false"
+    spec:
+      serviceAccountName: kubenivarak-agent
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: ghcr.io/santoshkatageri/kubenivarak:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn"]
+          args:
+            - "src.api.slack_webhook:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8000"
+            - "--proxy-headers"
+            - "--forwarded-allow-ips"
+            - "*"
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: kubenivarak-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: kubenivarak-secrets
+                  key: DATABASE_URL
+            - name: SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: kubenivarak-secrets
+                  key: SLACK_BOT_TOKEN
+            - name: SLACK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: kubenivarak-secrets
+                  key: SLACK_SIGNING_SECRET
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: kubenivarak-secrets
+                  key: GITHUB_TOKEN
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: kubenivarak-secrets
+                  key: OPENAI_API_KEY
+                  optional: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubenivarak-gateway
+  namespace: kubenivarak
+  labels:
+    app: kubenivarak-gateway
+    app.kubernetes.io/name: kubenivarak
+    app.kubernetes.io/component: gateway
+spec:
+  type: ClusterIP
+  selector:
+    app: kubenivarak-gateway
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: http
+---
+# Slack must reach /slack/events and /slack/actions over public HTTPS, so the gateway needs an
+# ingress with a valid certificate. Replace the host and the TLS secret with your own.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kubenivarak-gateway
+  namespace: kubenivarak
+  labels:
+    app: kubenivarak-gateway
+    app.kubernetes.io/name: kubenivarak
+    app.kubernetes.io/component: gateway
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - kubenivarak.example.com
+      secretName: kubenivarak-gateway-tls
+  rules:
+    - host: kubenivarak.example.com
+      http:
+        paths:
+          - path: /slack
+            pathType: Prefix
+            backend:
+              service:
+                name: kubenivarak-gateway
+                port:
+                  name: http
+          - path: /healthz
+            pathType: Exact
+            backend:
+              service:
+                name: kubenivarak-gateway
+                port:
+                  name: http

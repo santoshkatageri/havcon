@@ -1,0 +1,13 @@
+.git
+.gitignore
+.venv
+.pytest_cache
+__pycache__
+*.pyc
+.env
+.pg_test_password
+tests
+scripts
+.github
+*.md
+.abacus.donotdelete

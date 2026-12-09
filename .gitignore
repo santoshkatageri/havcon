@@ -3,3 +3,5 @@ __pycache__/
 .pytest_cache/
 .env
 .pg_test_password
+build/
+dist/

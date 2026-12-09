@@ -1,0 +1,32 @@
+# Non-secret runtime configuration shared by the gateway and the watcher.
+# Anything credential-bearing lives in the `kubenivarak-secrets` Secret instead.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubenivarak-config
+  namespace: kubenivarak
+  labels:
+    app.kubernetes.io/name: kubenivarak
+    app.kubernetes.io/part-of: kubenivarak
+data:
+  # Real providers in-cluster: the Kubernetes API via the pod service account, costs via OpenCost.
+  KUBENIVARAK_CLUSTER: "kubernetes"
+  KUBENIVARAK_COST: "opencost"
+  # Strict store: a failed database connection is logged, not silently swapped for memory.
+  KUBENIVARAK_STORE: "postgres"
+  # Never accept unsigned Slack requests in-cluster.
+  KUBENIVARAK_ALLOW_UNSIGNED: "0"
+  WATCHER_COOLDOWN_SECONDS: "900"
+
+  OPENAI_MODEL: "gpt-4o"
+
+  K8S_MCP_URL: "http://kubernetes-mcp-server.kubenivarak.svc.cluster.local:8080/sse"
+  OPENCOST_MCP_URL: "http://opencost.kubenivarak.svc.cluster.local:9003/mcp"
+  OPENCOST_API_URL: "http://opencost.kubenivarak.svc.cluster.local:9003"
+
+  SLACK_ALERT_CHANNEL: "#kubenivarak-alerts"
+
+  # The GitOps repository that approved remediations open pull requests against.
+  # This is the deployment repository, not KubeNivarak's own source repository.
+  GITHUB_REPO: "santoshkatageri/k8s-gitops"
+  GITHUB_BASE_BRANCH: "main"
