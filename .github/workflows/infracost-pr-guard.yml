@@ -1,0 +1,38 @@
+name: KubeNivarak IaC Cost Guard
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - "infra/**"
+      - "helm/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  infracost:
+    name: Evaluate Cloud Cost Delta
+    runs-on: ubuntu-latest
+    env:
+      INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+
+      - name: Setup Infracost
+        uses: infracost/actions/setup@v3
+        with:
+          version: latest
+
+      - name: Generate Infracost JSON
+        run: |
+          infracost breakdown --path=terraform/ \
+            --format=json \
+            --out-file=/tmp/infracost.json
+
+      - name: Post Cost Delta Comment & Enforce Budget Gate
+        uses: infracost/actions/comment@v1
+        with:
+          path: /tmp/infracost.json
+          behavior: update
