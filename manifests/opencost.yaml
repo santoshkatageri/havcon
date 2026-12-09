@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opencost
+  namespace: kubenivarak
+  labels:
+    app: opencost
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: opencost
+  template:
+    metadata:
+      labels:
+        app: opencost
+    spec:
+      serviceAccountName: kubenivarak-agent
+      containers:
+        - name: opencost
+          image: quay.io/kubecost1/kubecost-cost-model:latest
+          ports:
+            - containerPort: 9003
+          env:
+            - name: PROMETHEUS_SERVER_ENDPOINT
+              value: http://prometheus-server.prometheus.svc.cluster.local
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opencost
+  namespace: kubenivarak
+spec:
+  selector:
+    app: opencost
+  ports:
+    - protocol: TCP
+      port: 9003
+      targetPort: 9003

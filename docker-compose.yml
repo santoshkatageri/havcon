@@ -1,0 +1,23 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: quay.io/tembo/pg17-pgmq:latest
+    container_name: kubenivarak-postgres
+    environment:
+      POSTGRES_USER: kubenivarak
+      POSTGRES_PASSWORD: kubenivarak
+      POSTGRES_DB: kubenivarak
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/01_init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kubenivarak -d kubenivarak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
