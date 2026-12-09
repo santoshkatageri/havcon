@@ -211,11 +211,11 @@ namespace: kubenivarak                     (same name in every environment; each
   CronJob         watcher                  <- manifests/base/watcher-cronjob.yaml, --once
 ```
 
-`manifests/base/` is the single source of truth; `manifests/overlays/{prod-aws,staging-aws,prod-gcp,
-dev-kubekloud}/` carry only the per-environment differences: image tag, GitOps folder (`GITHUB_ENV_DIR`),
+`manifests/base/` is the single source of truth; `manifests/overlays/{prod,staging,prod-dr,
+dev}/` carry only the per-environment differences: image tag, GitOps folder (`GITHUB_ENV_DIR`),
 Slack channel, watcher schedule and ingress host. All environments now share one GitOps repository
-(`santoshkatageri/ship-boring-ops`) and write into separate folders like `envs/prod-aws` and
-`envs/prod-gcp`. `kubectl apply -k manifests/overlays/<env>` renders and applies one environment.
+(`santoshkatageri/ship-boring-ops`) and write into separate folders like `envs/prod` and
+`envs/prod-dr`. `kubectl apply -k manifests/overlays/<env>` renders and applies one environment.
 Nothing is copied between environments, so a fix in base reaches all four.
 
 The gateway needs a public HTTPS ingress because Slack posts to `/slack/events` and `/slack/actions`.

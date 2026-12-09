@@ -31,4 +31,4 @@ data:
   GITHUB_REPO: "santoshkatageri/ship-boring-ops"
   GITHUB_BASE_BRANCH: "main"
   # Per-environment folder inside the shared GitOps repo. Overlays set this.
-  GITHUB_ENV_DIR: "envs/dev-kubekloud"
+  GITHUB_ENV_DIR: "envs/dev"

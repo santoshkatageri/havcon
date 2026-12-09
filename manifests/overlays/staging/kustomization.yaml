@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Production on AWS account 1.
+# Staging on AWS account 2.
 # Only the differences from base live here; everything else is inherited.
 resources:
   - ../../base
@@ -21,9 +21,9 @@ configMapGenerator:
     namespace: kubenivarak
     literals:
       - GITHUB_REPO=santoshkatageri/ship-boring-ops
-      - GITHUB_ENV_DIR=envs/prod-aws
-      - SLACK_ALERT_CHANNEL=#kn-prod-aws
-      - WATCHER_COOLDOWN_SECONDS=900
+      - GITHUB_ENV_DIR=envs/staging
+      - SLACK_ALERT_CHANNEL=#kn-staging
+      - WATCHER_COOLDOWN_SECONDS=600
 
 patches:
   - target:
@@ -32,17 +32,17 @@ patches:
     patch: |-
       - op: replace
         path: /spec/tls/0/hosts/0
-        value: kn-prod-aws.example.com
+        value: kn-staging.example.com
       - op: replace
         path: /spec/tls/0/secretName
-        value: kn-prod-aws-example-com-tls
+        value: kn-staging-example-com-tls
       - op: replace
         path: /spec/rules/0/host
-        value: kn-prod-aws.example.com
+        value: kn-staging.example.com
   - target:
       kind: CronJob
       name: kubenivarak-watcher
     patch: |-
       - op: replace
         path: /spec/schedule
-        value: "*/5 * * * *"
+        value: "*/10 * * * *"

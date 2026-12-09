@@ -53,7 +53,7 @@ export KUBENIVARAK_PG_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' |
 ## Optional real Kubernetes + OpenCost
 
 ```bash
-kubectl apply -k manifests/overlays/dev-kubekloud
+kubectl apply -k manifests/overlays/dev
 ```
 
 Set:
@@ -68,17 +68,17 @@ the differences. Nothing is duplicated between environments.
 
 | Overlay | Cluster | Namespace | Watcher |
 |:--|:--|:--|:--|
-| `prod-aws` | AWS account 1 | `kubenivarak` | every 5 min |
-| `staging-aws` | AWS account 2 | `kubenivarak` | every 10 min |
-| `prod-gcp` | GCP account | `kubenivarak` | every 5 min |
-| `dev-kubekloud` | KubeKloud dev | `kubenivarak` | every 30 min |
+| `prod` | AWS account 1 | `kubenivarak` | every 5 min |
+| `staging` | AWS account 2 | `kubenivarak` | every 10 min |
+| `prod-dr` | GCP account | `kubenivarak` | every 5 min |
+| `dev` | KubeKloud dev | `kubenivarak` | every 30 min |
 
 Render and apply:
 
 ```bash
-kustomize build manifests/overlays/prod-aws          # inspect what would be applied
-kubectl apply -k manifests/overlays/prod-aws         # apply it
-kubectl diff -k manifests/overlays/prod-aws          # preview the change
+kustomize build manifests/overlays/prod          # inspect what would be applied
+kubectl apply -k manifests/overlays/prod         # apply it
+kubectl diff -k manifests/overlays/prod          # preview the change
 ```
 
 `kubectl apply -f manifests/` no longer works: the manifests live in `manifests/base/` and are only
@@ -95,7 +95,7 @@ Build and push the image first, then apply an overlay:
 docker build -t ghcr.io/santoshkatageri/kubenivarak:0.1.0 .
 docker push ghcr.io/santoshkatageri/kubenivarak:0.1.0
 
-kubectl apply -k manifests/overlays/prod-aws
+kubectl apply -k manifests/overlays/prod
 ```
 
 Create the credentials Secret out of band; `manifests/base/secret.example.yaml` is an empty template

@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Production on the GCP account.
+# Development on the KubeKloud dev cluster.
 # Only the differences from base live here; everything else is inherited.
 resources:
   - ../../base
@@ -12,7 +12,7 @@ resources:
 
 images:
   - name: ghcr.io/santoshkatageri/kubenivarak
-    newTag: "0.1.0"
+    newTag: "0.1.0-dev"
 
 configMapGenerator:
   - name: kubenivarak-config
@@ -21,9 +21,9 @@ configMapGenerator:
     namespace: kubenivarak
     literals:
       - GITHUB_REPO=santoshkatageri/ship-boring-ops
-      - GITHUB_ENV_DIR=envs/prod-gcp
-      - SLACK_ALERT_CHANNEL=#kn-prod-gcp
-      - WATCHER_COOLDOWN_SECONDS=900
+      - GITHUB_ENV_DIR=envs/dev
+      - SLACK_ALERT_CHANNEL=#kn-dev
+      - WATCHER_COOLDOWN_SECONDS=300
 
 patches:
   - target:
@@ -32,17 +32,17 @@ patches:
     patch: |-
       - op: replace
         path: /spec/tls/0/hosts/0
-        value: kn-prod-gcp.example.com
+        value: kn-dev.example.com
       - op: replace
         path: /spec/tls/0/secretName
-        value: kn-prod-gcp-example-com-tls
+        value: kn-dev-example-com-tls
       - op: replace
         path: /spec/rules/0/host
-        value: kn-prod-gcp.example.com
+        value: kn-dev.example.com
   - target:
       kind: CronJob
       name: kubenivarak-watcher
     patch: |-
       - op: replace
         path: /spec/schedule
-        value: "*/5 * * * *"
+        value: "*/30 * * * *"

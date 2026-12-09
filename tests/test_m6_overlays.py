@@ -16,7 +16,7 @@ MANIFESTS = Path("manifests")
 BASE = MANIFESTS / "base"
 OVERLAYS = MANIFESTS / "overlays"
 
-ENVIRONMENTS = ["prod-aws", "staging-aws", "prod-gcp", "dev-kubekloud"]
+ENVIRONMENTS = ["prod", "staging", "prod-dr", "dev"]
 
 KUSTOMIZE = shutil.which("kustomize") or "/home/ubuntu/.tmp/kustomize"
 
