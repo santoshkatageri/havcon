@@ -148,7 +148,7 @@ _active_store: StoreBackend | None = None
 
 
 def _build_store() -> StoreBackend:
-    mode = settings.kubenivarak_store.strip().lower()
+    mode = settings.havcon_store.strip().lower()
     if mode == "memory":
         return MemoryStore()
 
@@ -163,7 +163,7 @@ def _build_store() -> StoreBackend:
             )
             return MemoryStore()
 
-    logger.warning("Unknown KUBENIVARAK_STORE=%s. Using in-memory store.", mode)
+    logger.warning("Unknown HAVCON_STORE=%s. Using in-memory store.", mode)
     return MemoryStore()
 
 

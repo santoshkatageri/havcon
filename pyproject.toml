@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kubenivarak-mvp"
+name = "havcon-mvp"
 version = "0.1.0"
 description = "Unified DevOps & FinOps AI Agent for Kubernetes and Cloud Environments"
 readme = "README.md"

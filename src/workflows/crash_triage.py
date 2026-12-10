@@ -63,7 +63,7 @@ def build_approval_slack_blocks(msg_id: int, proposal: dict[str, Any]) -> list[d
             "type": "header",
             "text": {
                 "type": "plain_text",
-                "text": f"KubeNivarak Alert: {proposal['namespace']}/{proposal['deployment_name']}",
+                "text": f"Havcon Alert: {proposal['namespace']}/{proposal['deployment_name']}",
             },
         },
         {

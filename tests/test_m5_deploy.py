@@ -9,10 +9,10 @@ from pathlib import Path
 import yaml
 
 MANIFESTS = Path("manifests/base")
-NAMESPACE = "kubenivarak"
-SERVICE_ACCOUNT = "kubenivarak-agent"
-CONFIG_MAP = "kubenivarak-config"
-SECRET = "kubenivarak-secrets"
+NAMESPACE = "havcon"
+SERVICE_ACCOUNT = "havcon-agent"
+CONFIG_MAP = "havcon-config"
+SECRET = "havcon-secrets"
 
 
 def _docs(name: str) -> list[dict]:
@@ -99,10 +99,10 @@ def test_config_map_is_production_safe():
     cm = _by_kind("config.yaml", "ConfigMap")
     data = cm["data"]
     assert cm["metadata"]["namespace"] == NAMESPACE
-    assert data["KUBENIVARAK_ALLOW_UNSIGNED"] == "0", "unsigned Slack requests must be refused in-cluster"
-    assert data["KUBENIVARAK_STORE"] == "postgres"
-    assert data["KUBENIVARAK_CLUSTER"] == "kubernetes"
-    assert data["KUBENIVARAK_COST"] == "opencost"
+    assert data["HAVCON_ALLOW_UNSIGNED"] == "0", "unsigned Slack requests must be refused in-cluster"
+    assert data["HAVCON_STORE"] == "postgres"
+    assert data["HAVCON_CLUSTER"] == "kubernetes"
+    assert data["HAVCON_COST"] == "opencost"
 
 
 def test_secret_template_carries_no_values():

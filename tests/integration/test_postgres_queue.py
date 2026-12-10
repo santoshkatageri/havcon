@@ -20,9 +20,9 @@ pytestmark = pytest.mark.integration
 
 
 def _test_db_url() -> str:
-    db_url = os.getenv("KUBENIVARAK_TEST_DATABASE_URL", "").strip()
+    db_url = os.getenv("HAVCON_TEST_DATABASE_URL", "").strip()
     if not db_url:
-        pytest.skip("integration skipped: KUBENIVARAK_TEST_DATABASE_URL is not set")
+        pytest.skip("integration skipped: HAVCON_TEST_DATABASE_URL is not set")
     return db_url
 
 
@@ -37,15 +37,15 @@ def pg_conn():
                 cur.fetchone()
             yield conn
     except psycopg.Error as exc:
-        pytest.skip(f"integration skipped: cannot connect to KUBENIVARAK_TEST_DATABASE_URL ({exc})")
+        pytest.skip(f"integration skipped: cannot connect to HAVCON_TEST_DATABASE_URL ({exc})")
 
 
 @pytest.fixture(autouse=True)
 def _configure_postgres_store(pg_conn):
     db_url = _test_db_url()
     reset_store_for_tests(PostgresStore(db_url))
-    settings.kubenivarak_store = "postgres"
-    settings.kubenivarak_allow_unsigned = 1
+    settings.havcon_store = "postgres"
+    settings.havcon_allow_unsigned = 1
     settings.slack_signing_secret = ""
     _processed_action_ids.clear()
     yield

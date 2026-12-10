@@ -6,19 +6,19 @@ kind: Kustomization
 resources:
   - ../../base
 
-# The namespace stays `kubenivarak` in every environment on purpose: each environment is its
+# The namespace stays `havcon` in every environment on purpose: each environment is its
 # own cluster, so there is nothing to collide with, and the ClusterRoleBinding subject keeps
 # pointing at the right service account without extra patching.
 
 images:
-  - name: ghcr.io/santoshkatageri/kubenivarak
+  - name: ghcr.io/santoshkatageri/havcon
     newTag: "0.1.0"
 
 configMapGenerator:
-  - name: kubenivarak-config
+  - name: havcon-config
     behavior: merge
     # Must match the base ConfigMap's namespace or the merge cannot find it.
-    namespace: kubenivarak
+    namespace: havcon
     literals:
       - GITHUB_REPO=santoshkatageri/ship-boring-ops
       - GITHUB_ENV_DIR=envs/prod-dr
@@ -28,7 +28,7 @@ configMapGenerator:
 patches:
   - target:
       kind: Ingress
-      name: kubenivarak-gateway
+      name: havcon-gateway
     patch: |-
       - op: replace
         path: /spec/tls/0/hosts/0
@@ -41,7 +41,7 @@ patches:
         value: kn-prod-dr.example.com
   - target:
       kind: CronJob
-      name: kubenivarak-watcher
+      name: havcon-watcher
     patch: |-
       - op: replace
         path: /spec/schedule

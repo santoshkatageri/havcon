@@ -7,7 +7,7 @@ import logging
 import time
 from dataclasses import dataclass
 
-from src.agents.supervisor import build_kubenivarak_graph
+from src.agents.supervisor import build_havcon_graph
 from src.config import settings
 from src.mcp_client import load_cluster_tools
 from src.providers.factory import get_cluster_provider
@@ -72,7 +72,7 @@ async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None) -> l
 
     if graph is None:
         k8s_tools, opencost_tools = await load_cluster_tools()
-        graph = build_kubenivarak_graph(k8s_tools=k8s_tools, opencost_tools=opencost_tools)
+        graph = build_havcon_graph(k8s_tools=k8s_tools, opencost_tools=opencost_tools)
 
     outcomes = []
     for incident in incidents:
@@ -106,7 +106,7 @@ async def _run_cli_once():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="KubeNivarak crash watcher")
+    parser = argparse.ArgumentParser(description="Havcon crash watcher")
     parser.add_argument("--once", action="store_true", help="Run a single detection pass")
     args = parser.parse_args()
 

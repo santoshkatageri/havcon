@@ -1,18 +1,18 @@
-# KubeNivarak — Development Targets (Incident Command roadmap)
+# Havcon — Development Targets (Incident Command roadmap)
 
-This file turns the AI incident-management charter into **development targets** for KubeNivarak:
+This file turns the AI incident-management charter into **development targets** for Havcon:
 what each capability must do, where the code stands today, and the milestone and tests that prove
 it is done. Milestones `M1`–`M6` are the shipped MVP (see `MVP_STATUS.md`). New work starts at `M7`.
 
 The operational policy these targets implement lives in the GitOps repo:
-`ship-boring-ops/runbooks/kubenivarak-ai-incident-governance-rollout.md`.
+`ship-boring-ops/runbooks/havcon-ai-incident-governance-rollout.md`.
 
 ## Ground rules that apply to every target
 
 - **Human authority is final.** The AI proposes, orchestrates and documents. Anything that changes
   runtime behaviour in `staging` or `prod` needs an explicit human approval recorded in `audit_logs`.
 - **Changes go through GitOps PRs only.** The cluster service account stays read-only.
-- **No secrets in git.** Every credential arrives through the `kubenivarak-secrets` Secret or env vars.
+- **No secrets in git.** Every credential arrives through the `havcon-secrets` Secret or env vars.
 - **One environment at a time.** A target is proven in `dev` before it is enabled in `staging`, and
   in `staging` before `prod`. `prod-dr` never receives automated remediation.
 - **Offline-first stays true.** Every new capability ships with a simulated provider so `pytest`
@@ -196,9 +196,6 @@ M11 must land before any automated escalation or remediation is enabled in `prod
 
 These block the targets above from being proven live and stay first in the queue:
 
-- Remove the literal default password from `src/config.py` and `docker-compose.yml`; ship
-  `.env.example` with `KUBENIVARAK_ALLOW_UNSIGNED=0`.
-- Push the KubeNivarak CI workflow so `ghcr.io/santoshkatageri/kubenivarak` images exist.
+- Push the Havcon CI workflow so `ghcr.io/santoshkatageri/havcon` images exist.
 - Deploy Postgres (pgvector + pgmq) and Prometheus for the dev cluster.
-- Pin the `:latest` images (`kubernetes_mcp_server`, `kubecost-cost-model`).
 - Prove the live loop once in dev: real watcher run → Slack proposal → approve → real PR.

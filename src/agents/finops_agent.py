@@ -3,7 +3,7 @@ from langgraph.prebuilt import create_react_agent
 
 
 FINOPS_SYSTEM_PROMPT = (
-    "You are a Cloud FinOps Architect inside KubeNivarak. "
+    "You are a Cloud FinOps Architect inside Havcon. "
     "Use OpenCost allocation and asset tools to calculate namespace spend, idle CPU/memory waste, "
     "and node hourly cost impact. Always quantify findings in exact USD per hour and USD per month."
 )

@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_cluster_provider() -> ClusterProvider:
-    provider_mode = settings.kubenivarak_cluster.lower().strip()
+    provider_mode = settings.havcon_cluster.lower().strip()
     if provider_mode == "kubernetes":
         try:
             return KubernetesClusterProvider()
@@ -21,7 +21,7 @@ def get_cluster_provider() -> ClusterProvider:
 
 
 def get_cost_provider(cluster_provider: ClusterProvider | None = None) -> CostProvider:
-    provider_mode = settings.kubenivarak_cost.lower().strip()
+    provider_mode = settings.havcon_cost.lower().strip()
     if provider_mode == "opencost":
         try:
             return OpenCostProvider()

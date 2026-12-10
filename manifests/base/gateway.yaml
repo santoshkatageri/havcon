@@ -2,11 +2,11 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kubenivarak-gateway
-  namespace: kubenivarak
+  name: havcon-gateway
+  namespace: havcon
   labels:
-    app: kubenivarak-gateway
-    app.kubernetes.io/name: kubenivarak
+    app: havcon-gateway
+    app.kubernetes.io/name: havcon
     app.kubernetes.io/component: gateway
 spec:
   # Deliberately one replica: the double-click guard in src/api/slack_webhook.py is an
@@ -20,17 +20,17 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app: kubenivarak-gateway
+      app: havcon-gateway
   template:
     metadata:
       labels:
-        app: kubenivarak-gateway
-        app.kubernetes.io/name: kubenivarak
+        app: havcon-gateway
+        app.kubernetes.io/name: havcon
         app.kubernetes.io/component: gateway
       annotations:
         prometheus.io/scrape: "false"
     spec:
-      serviceAccountName: kubenivarak-agent
+      serviceAccountName: havcon-agent
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -40,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway
-          image: ghcr.io/santoshkatageri/kubenivarak:0.1.0
+          image: ghcr.io/santoshkatageri/havcon:0.1.0
           imagePullPolicy: IfNotPresent
           command: ["uvicorn"]
           args:
@@ -58,32 +58,32 @@ spec:
               protocol: TCP
           envFrom:
             - configMapRef:
-                name: kubenivarak-config
+                name: havcon-config
           env:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: kubenivarak-secrets
+                  name: havcon-secrets
                   key: DATABASE_URL
             - name: SLACK_BOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: kubenivarak-secrets
+                  name: havcon-secrets
                   key: SLACK_BOT_TOKEN
             - name: SLACK_SIGNING_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: kubenivarak-secrets
+                  name: havcon-secrets
                   key: SLACK_SIGNING_SECRET
             - name: GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: kubenivarak-secrets
+                  name: havcon-secrets
                   key: GITHUB_TOKEN
             - name: OPENAI_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: kubenivarak-secrets
+                  name: havcon-secrets
                   key: OPENAI_API_KEY
                   optional: true
           readinessProbe:
@@ -124,16 +124,16 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: kubenivarak-gateway
-  namespace: kubenivarak
+  name: havcon-gateway
+  namespace: havcon
   labels:
-    app: kubenivarak-gateway
-    app.kubernetes.io/name: kubenivarak
+    app: havcon-gateway
+    app.kubernetes.io/name: havcon
     app.kubernetes.io/component: gateway
 spec:
   type: ClusterIP
   selector:
-    app: kubenivarak-gateway
+    app: havcon-gateway
   ports:
     - name: http
       protocol: TCP
@@ -145,11 +145,11 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: kubenivarak-gateway
-  namespace: kubenivarak
+  name: havcon-gateway
+  namespace: havcon
   labels:
-    app: kubenivarak-gateway
-    app.kubernetes.io/name: kubenivarak
+    app: havcon-gateway
+    app.kubernetes.io/name: havcon
     app.kubernetes.io/component: gateway
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
@@ -158,23 +158,23 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - kubenivarak.example.com
-      secretName: kubenivarak-gateway-tls
+        - havcon.example.com
+      secretName: havcon-gateway-tls
   rules:
-    - host: kubenivarak.example.com
+    - host: havcon.example.com
       http:
         paths:
           - path: /slack
             pathType: Prefix
             backend:
               service:
-                name: kubenivarak-gateway
+                name: havcon-gateway
                 port:
                   name: http
           - path: /healthz
             pathType: Exact
             backend:
               service:
-                name: kubenivarak-gateway
+                name: havcon-gateway
                 port:
                   name: http

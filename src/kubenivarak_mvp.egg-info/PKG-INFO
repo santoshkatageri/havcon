@@ -1,5 +1,5 @@
 Metadata-Version: 2.4
-Name: kubenivarak-mvp
+Name: havcon-mvp
 Version: 0.1.0
 Summary: Unified DevOps & FinOps AI Agent for Kubernetes and Cloud Environments
 Requires-Python: >=3.11
@@ -23,9 +23,9 @@ Requires-Dist: pytest>=8.3.0; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.24.0; extra == "dev"
 Requires-Dist: httpx>=0.27.0; extra == "dev"
 
-# KubeNivarak MVP — DevOps + FinOps (Offline-First)
+# Havcon MVP — DevOps + FinOps (Offline-First)
 
-KubeNivarak is a human-in-the-loop DevOps/FinOps agent for Kubernetes.
+Havcon is a human-in-the-loop DevOps/FinOps agent for Kubernetes.
 It keeps the LangGraph supervisor/specialist architecture and can run in two modes:
 
 - **Simulated (default):** fully offline, deterministic, no cluster, no Postgres, no OpenAI key required.
@@ -63,7 +63,7 @@ docker compose up -d
 ```
 
 Set:
-- `KUBENIVARAK_STORE=postgres` (or `auto` to fallback to memory if unreachable)
+- `HAVCON_STORE=postgres` (or `auto` to fallback to memory if unreachable)
 - `DATABASE_URL=...`
 
 ## Optional real Kubernetes + OpenCost
@@ -75,8 +75,8 @@ kubectl apply -f manifests/opencost.yaml
 ```
 
 Set:
-- `KUBENIVARAK_CLUSTER=kubernetes`
-- `KUBENIVARAK_COST=opencost`
+- `HAVCON_CLUSTER=kubernetes`
+- `HAVCON_COST=opencost`
 - `K8S_MCP_URL`, `OPENCOST_MCP_URL`, `OPENCOST_API_URL`
 
 ## Optional Slack + GitHub wiring
@@ -96,7 +96,7 @@ Endpoints:
 
 Signature verification rules:
 - Enforced whenever `SLACK_SIGNING_SECRET` is set.
-- Can only be bypassed if `SLACK_SIGNING_SECRET` is empty **and** `KUBENIVARAK_ALLOW_UNSIGNED=1`.
+- Can only be bypassed if `SLACK_SIGNING_SECRET` is empty **and** `HAVCON_ALLOW_UNSIGNED=1`.
 
 ## Environment variables
 
@@ -104,10 +104,10 @@ Signature verification rules:
 |---|---|---|
 | `OPENAI_API_KEY` | empty | If set, uses ChatOpenAI; else offline model |
 | `OPENAI_MODEL` | `gpt-4o` | OpenAI model name |
-| `KUBENIVARAK_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
-| `KUBENIVARAK_COST` | `simulated` | `simulated` or `opencost` |
-| `KUBENIVARAK_STORE` | `auto` | `auto`, `postgres`, `memory` |
-| `KUBENIVARAK_ALLOW_UNSIGNED` | `0` | Allow unsigned Slack requests only when secret empty |
+| `HAVCON_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
+| `HAVCON_COST` | `simulated` | `simulated` or `opencost` |
+| `HAVCON_STORE` | `auto` | `auto`, `postgres`, `memory` |
+| `HAVCON_ALLOW_UNSIGNED` | `0` | Allow unsigned Slack requests only when secret empty |
 | `WATCHER_COOLDOWN_SECONDS` | `900` | Incident dedup cooldown |
 | `DATABASE_URL` | local postgres URL | Postgres connection string |
 | `K8S_MCP_URL` | `http://localhost:8080/sse` | Kubernetes MCP URL |
@@ -115,7 +115,7 @@ Signature verification rules:
 | `OPENCOST_API_URL` | `http://localhost:9003` | OpenCost HTTP API base |
 | `SLACK_BOT_TOKEN` | empty | Slack bot token |
 | `SLACK_SIGNING_SECRET` | empty | Slack request verification secret |
-| `SLACK_ALERT_CHANNEL` | `#kubenivarak-alerts` | Default channel |
+| `SLACK_ALERT_CHANNEL` | `#havcon-alerts` | Default channel |
 | `GITHUB_TOKEN` | empty | GitHub token for PR creation |
 | `GITHUB_REPO` | empty | `org/repo` for GitOps PR |
 | `GITHUB_BASE_BRANCH` | `main` | Base branch for PR |

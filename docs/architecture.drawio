@@ -1,5 +1,5 @@
-<mxfile host="drawio"><diagram name="KubeNivarak target architecture"><mxGraphModel adaptiveColors="auto"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
-<mxCell id="title" value="KubeNivarak — Target Architecture (AI proposes · policy constrains · humans authorize · GitOps executes)" style="text;html=1;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="20" y="0" width="1060" height="40" as="geometry"/></mxCell>
+<mxfile host="drawio"><diagram name="Havcon target architecture"><mxGraphModel adaptiveColors="auto"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="title" value="Havcon — Target Architecture (AI proposes · policy constrains · humans authorize · GitOps executes)" style="text;html=1;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="20" y="0" width="1060" height="40" as="geometry"/></mxCell>
 
 <mxCell id="cSig" value="Read-only signal plane" style="swimlane;startSize=30;whiteSpace=wrap;html=1;fillColor=#EEF4FB;strokeColor=#D5DAE1;fontColor=#1B1F24;fontSize=14;" vertex="1" parent="1"><mxGeometry x="20" y="50" width="700" height="125" as="geometry"/></mxCell>
 <mxCell id="cDec" value="Decision plane — LangGraph" style="swimlane;startSize=30;whiteSpace=wrap;html=1;fillColor=#F1EEFB;strokeColor=#D5DAE1;fontColor=#1B1F24;fontSize=14;" vertex="1" parent="1"><mxGeometry x="20" y="190" width="700" height="285" as="geometry"/></mxCell>

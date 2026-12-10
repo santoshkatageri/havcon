@@ -1,18 +1,18 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: kubenivarak
+  name: havcon
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: kubenivarak-agent
-  namespace: kubenivarak
+  name: havcon-agent
+  namespace: havcon
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kubenivarak-readonly
+  name: havcon-readonly
 rules:
   - apiGroups: ["", "apps", "autoscaling", "networking.k8s.io", "batch"]
     resources:
@@ -35,12 +35,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: kubenivarak-readonly-binding
+  name: havcon-readonly-binding
 subjects:
   - kind: ServiceAccount
-    name: kubenivarak-agent
-    namespace: kubenivarak
+    name: havcon-agent
+    namespace: havcon
 roleRef:
   kind: ClusterRole
-  name: kubenivarak-readonly
+  name: havcon-readonly
   apiGroup: rbac.authorization.k8s.io

@@ -1,4 +1,4 @@
-# KubeNivarak — Review & MVP Status
+# Havcon — Review & MVP Status
 
 **Bottom line:** the boilerplate was a well-organised skeleton whose four milestone tests passed only because they mocked everything. It is now a working offline-first MVP: the full chain — detect a crashing pod, diagnose it, price the impact, queue an approval, approve it, open a GitOps PR, write an immutable audit trail — runs end to end with no cluster, no database and no API keys. The default suite still passes (13 tests), and the real Postgres/pgmq integration suite now passes live as well. What remains unproven is the non-database live path: real cluster telemetry, real Slack delivery and real GitHub credentials.
 

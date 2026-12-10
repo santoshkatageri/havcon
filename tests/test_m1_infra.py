@@ -23,11 +23,11 @@ def test_m1_sql_schema_defines_pgmq_and_audit_logs():
     assert "CREATE TABLE IF NOT EXISTS audit_logs" in sql_text
 
 
-def test_m1_opencost_manifest_exists_and_uses_kubenivarak_namespace():
+def test_m1_opencost_manifest_exists_and_uses_havcon_namespace():
     doc_text = Path("manifests/base/opencost.yaml").read_text()
     docs = list(yaml.safe_load_all(doc_text))
     dep = next(d for d in docs if d["kind"] == "Deployment")
     svc = next(d for d in docs if d["kind"] == "Service")
-    assert dep["metadata"]["namespace"] == "kubenivarak"
-    assert svc["metadata"]["namespace"] == "kubenivarak"
-    assert dep["spec"]["template"]["spec"]["serviceAccountName"] == "kubenivarak-agent"
+    assert dep["metadata"]["namespace"] == "havcon"
+    assert svc["metadata"]["namespace"] == "havcon"
+    assert dep["spec"]["template"]["spec"]["serviceAccountName"] == "havcon-agent"

@@ -62,7 +62,7 @@ def test_overlay_pins_an_image_tag(env: str):
     kust = yaml.safe_load((OVERLAYS / env / "kustomization.yaml").read_text())
     images = kust["images"]
     assert len(images) == 1
-    assert images[0]["name"] == "ghcr.io/santoshkatageri/kubenivarak"
+    assert images[0]["name"] == "ghcr.io/santoshkatageri/havcon"
     assert images[0]["newTag"], "every overlay must pin a tag; :latest is not allowed"
 
 
@@ -70,10 +70,10 @@ def test_overlay_pins_an_image_tag(env: str):
 def test_overlay_configmap_merge_targets_the_base_namespace(env: str):
     kust = yaml.safe_load((OVERLAYS / env / "kustomization.yaml").read_text())
     generator = kust["configMapGenerator"][0]
-    assert generator["name"] == "kubenivarak-config"
+    assert generator["name"] == "havcon-config"
     assert generator["behavior"] == "merge"
     # Without this the merge cannot find the base ConfigMap and the build fails.
-    assert generator["namespace"] == "kubenivarak"
+    assert generator["namespace"] == "havcon"
 
 
 @_needs_kustomize()
@@ -88,7 +88,7 @@ def test_overlay_renders_with_the_expected_shape(env: str):
     for doc in docs:
         if doc["kind"] in {"Namespace", "ClusterRole", "ClusterRoleBinding"}:
             continue
-        assert doc["metadata"]["namespace"] == "kubenivarak", f"{env}: {doc['kind']} namespace drifted"
+        assert doc["metadata"]["namespace"] == "havcon", f"{env}: {doc['kind']} namespace drifted"
 
 
 @_needs_kustomize()
@@ -101,7 +101,7 @@ def test_overlay_applies_its_own_config_values(env: str):
     assert data["GITHUB_REPO"] == "santoshkatageri/ship-boring-ops"
     assert data["SLACK_ALERT_CHANNEL"].startswith("#kn-")
     # Inherited from base, not overridden: the safety switch must survive every overlay.
-    assert data["KUBENIVARAK_ALLOW_UNSIGNED"] == "0"
+    assert data["HAVCON_ALLOW_UNSIGNED"] == "0"
 
 
 @_needs_kustomize()
@@ -110,9 +110,9 @@ def test_overlay_rewrites_the_ingress_host(env: str):
     docs = _render(env)
     ingress = next(d for d in docs if d["kind"] == "Ingress")
     host = ingress["spec"]["rules"][0]["host"]
-    assert host != "kubenivarak.example.com", f"{env} still uses the placeholder host"
+    assert host != "havcon.example.com", f"{env} still uses the placeholder host"
     assert ingress["spec"]["tls"][0]["hosts"][0] == host
-    assert ingress["spec"]["tls"][0]["secretName"] != "kubenivarak-gateway-tls"
+    assert ingress["spec"]["tls"][0]["secretName"] != "havcon-gateway-tls"
 
 
 @_needs_kustomize()

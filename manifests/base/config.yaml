@@ -1,33 +1,33 @@
 # Non-secret runtime configuration shared by the gateway and the watcher.
-# Anything credential-bearing lives in the `kubenivarak-secrets` Secret instead.
+# Anything credential-bearing lives in the `havcon-secrets` Secret instead.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: kubenivarak-config
-  namespace: kubenivarak
+  name: havcon-config
+  namespace: havcon
   labels:
-    app.kubernetes.io/name: kubenivarak
-    app.kubernetes.io/part-of: kubenivarak
+    app.kubernetes.io/name: havcon
+    app.kubernetes.io/part-of: havcon
 data:
   # Real providers in-cluster: the Kubernetes API via the pod service account, costs via OpenCost.
-  KUBENIVARAK_CLUSTER: "kubernetes"
-  KUBENIVARAK_COST: "opencost"
+  HAVCON_CLUSTER: "kubernetes"
+  HAVCON_COST: "opencost"
   # Strict store: a failed database connection is logged, not silently swapped for memory.
-  KUBENIVARAK_STORE: "postgres"
+  HAVCON_STORE: "postgres"
   # Never accept unsigned Slack requests in-cluster.
-  KUBENIVARAK_ALLOW_UNSIGNED: "0"
+  HAVCON_ALLOW_UNSIGNED: "0"
   WATCHER_COOLDOWN_SECONDS: "900"
 
   OPENAI_MODEL: "gpt-4o"
 
-  K8S_MCP_URL: "http://kubernetes-mcp-server.kubenivarak.svc.cluster.local:8080/sse"
-  OPENCOST_MCP_URL: "http://opencost.kubenivarak.svc.cluster.local:9003/mcp"
-  OPENCOST_API_URL: "http://opencost.kubenivarak.svc.cluster.local:9003"
+  K8S_MCP_URL: "http://kubernetes-mcp-server.havcon.svc.cluster.local:8080/sse"
+  OPENCOST_MCP_URL: "http://opencost.havcon.svc.cluster.local:9003/mcp"
+  OPENCOST_API_URL: "http://opencost.havcon.svc.cluster.local:9003"
 
-  SLACK_ALERT_CHANNEL: "#kubenivarak-alerts"
+  SLACK_ALERT_CHANNEL: "#havcon-alerts"
 
   # The GitOps repository that approved remediations open pull requests against.
-  # This is the deployment repository, not KubeNivarak's own source repository.
+  # This is the deployment repository, not Havcon's own source repository.
   GITHUB_REPO: "santoshkatageri/ship-boring-ops"
   GITHUB_BASE_BRANCH: "main"
   # Per-environment folder inside the shared GitOps repo. Overlays set this.

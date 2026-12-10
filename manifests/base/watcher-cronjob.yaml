@@ -7,11 +7,11 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: kubenivarak-watcher
-  namespace: kubenivarak
+  name: havcon-watcher
+  namespace: havcon
   labels:
-    app: kubenivarak-watcher
-    app.kubernetes.io/name: kubenivarak
+    app: havcon-watcher
+    app.kubernetes.io/name: havcon
     app.kubernetes.io/component: watcher
 spec:
   schedule: "*/5 * * * *"
@@ -24,8 +24,8 @@ spec:
   jobTemplate:
     metadata:
       labels:
-        app: kubenivarak-watcher
-        app.kubernetes.io/name: kubenivarak
+        app: havcon-watcher
+        app.kubernetes.io/name: havcon
         app.kubernetes.io/component: watcher
     spec:
       backoffLimit: 1
@@ -34,12 +34,12 @@ spec:
       template:
         metadata:
           labels:
-            app: kubenivarak-watcher
-            app.kubernetes.io/name: kubenivarak
+            app: havcon-watcher
+            app.kubernetes.io/name: havcon
             app.kubernetes.io/component: watcher
         spec:
           restartPolicy: Never
-          serviceAccountName: kubenivarak-agent
+          serviceAccountName: havcon-agent
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -49,38 +49,38 @@ spec:
               type: RuntimeDefault
           containers:
             - name: watcher
-              image: ghcr.io/santoshkatageri/kubenivarak:0.1.0
+              image: ghcr.io/santoshkatageri/havcon:0.1.0
               imagePullPolicy: IfNotPresent
               command: ["python", "-m", "src.workflows.watcher"]
               args: ["--once"]
               envFrom:
                 - configMapRef:
-                    name: kubenivarak-config
+                    name: havcon-config
               env:
                 - name: DATABASE_URL
                   valueFrom:
                     secretKeyRef:
-                      name: kubenivarak-secrets
+                      name: havcon-secrets
                       key: DATABASE_URL
                 - name: SLACK_BOT_TOKEN
                   valueFrom:
                     secretKeyRef:
-                      name: kubenivarak-secrets
+                      name: havcon-secrets
                       key: SLACK_BOT_TOKEN
                 - name: SLACK_SIGNING_SECRET
                   valueFrom:
                     secretKeyRef:
-                      name: kubenivarak-secrets
+                      name: havcon-secrets
                       key: SLACK_SIGNING_SECRET
                 - name: GITHUB_TOKEN
                   valueFrom:
                     secretKeyRef:
-                      name: kubenivarak-secrets
+                      name: havcon-secrets
                       key: GITHUB_TOKEN
                 - name: OPENAI_API_KEY
                   valueFrom:
                     secretKeyRef:
-                      name: kubenivarak-secrets
+                      name: havcon-secrets
                       key: OPENAI_API_KEY
                       optional: true
               resources:

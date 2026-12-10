@@ -11,7 +11,7 @@ def isolated_memory_store(request):
         return
 
     reset_store_for_tests(MemoryStore())
-    settings.kubenivarak_allow_unsigned = 1
+    settings.havcon_allow_unsigned = 1
     settings.slack_signing_secret = ""
     yield
     reset_store_for_tests(MemoryStore())

@@ -67,7 +67,7 @@ def test_m4_rejects_bad_signature_when_secret_configured(monkeypatch):
     from src.config import settings
 
     monkeypatch.setattr(settings, "slack_signing_secret", "topsecret")
-    monkeypatch.setattr(settings, "kubenivarak_allow_unsigned", 0)
+    monkeypatch.setattr(settings, "havcon_allow_unsigned", 0)
 
     body = json.dumps({"type": "url_verification", "challenge": "abc"})
     bad_headers = {
@@ -84,7 +84,7 @@ def test_m4_accepts_valid_signature_when_secret_configured(monkeypatch):
 
     secret = "topsecret"
     monkeypatch.setattr(settings, "slack_signing_secret", secret)
-    monkeypatch.setattr(settings, "kubenivarak_allow_unsigned", 0)
+    monkeypatch.setattr(settings, "havcon_allow_unsigned", 0)
 
     body = json.dumps({"type": "url_verification", "challenge": "good"})
     headers = _signed_headers(secret, body)

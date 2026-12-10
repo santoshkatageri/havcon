@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: kubernetes-mcp-server
-  namespace: kubenivarak
+  namespace: havcon
   labels:
     app: kubernetes-mcp-server
 spec:
@@ -15,10 +15,10 @@ spec:
       labels:
         app: kubernetes-mcp-server
     spec:
-      serviceAccountName: kubenivarak-agent
+      serviceAccountName: havcon-agent
       containers:
         - name: mcp-k8s
-          image: quay.io/containers/kubernetes_mcp_server:latest
+          image: quay.io/containers/kubernetes_mcp_server:v0.2.0
           args: ["--sse-port", "8080", "--read-only"]
           ports:
             - containerPort: 8080
@@ -34,7 +34,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: kubernetes-mcp-server
-  namespace: kubenivarak
+  namespace: havcon
 spec:
   selector:
     app: kubernetes-mcp-server

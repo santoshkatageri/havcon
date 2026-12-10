@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,22 +7,39 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     openai_model: str = "gpt-4o"
-    database_url: str = "postgresql://kubenivarak:kubenivarak@localhost:5432/kubenivarak"
+    # Placeholder only — supply a real value via env/Secret.
+    database_url: str = "postgresql://user:password@localhost:5432/havcon"
 
     k8s_mcp_url: str = "http://localhost:8080/sse"
     opencost_mcp_url: str = "http://localhost:9003/mcp"
     opencost_api_url: str = "http://localhost:9003"
 
-    kubenivarak_cluster: str = Field(default="simulated")  # simulated|kubernetes
-    kubenivarak_cost: str = Field(default="simulated")  # simulated|opencost
-    kubenivarak_store: str = Field(default="auto")  # auto|postgres|memory
-    kubenivarak_allow_unsigned: int = 0
+    # New HAVCON_* names with one-release backward compatibility for KUBENIVARAK_*.
+    havcon_cluster: str = Field(
+        default="simulated",
+        validation_alias=AliasChoices("HAVCON_CLUSTER", "KUBENIVARAK_CLUSTER"),
+    )  # simulated|kubernetes
+    havcon_cost: str = Field(
+        default="simulated",
+        validation_alias=AliasChoices("HAVCON_COST", "KUBENIVARAK_COST"),
+    )  # simulated|opencost
+    havcon_store: str = Field(
+        default="auto",
+        validation_alias=AliasChoices("HAVCON_STORE", "KUBENIVARAK_STORE"),
+    )  # auto|postgres|memory
+    havcon_allow_unsigned: int = Field(
+        default=0,
+        validation_alias=AliasChoices("HAVCON_ALLOW_UNSIGNED", "KUBENIVARAK_ALLOW_UNSIGNED"),
+    )
 
     watcher_cooldown_seconds: int = 900
 
     slack_bot_token: str = ""
     slack_signing_secret: str = ""
-    slack_alert_channel: str = "#kubenivarak-alerts"
+    slack_alert_channel: str = Field(
+        default="#havcon-alerts",
+        validation_alias=AliasChoices("SLACK_ALERT_CHANNEL", "KUBENIVARAK_SLACK_ALERT_CHANNEL"),
+    )
 
     github_token: str = ""
     github_repo: str = ""

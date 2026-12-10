@@ -1,6 +1,6 @@
-# KubeNivarak MVP — DevOps + FinOps (Offline-First)
+# Havcon MVP — DevOps + FinOps (Offline-First)
 
-KubeNivarak is a human-in-the-loop DevOps/FinOps agent for Kubernetes.
+Havcon is a human-in-the-loop DevOps/FinOps agent for Kubernetes.
 It keeps the LangGraph supervisor/specialist architecture and can run in two modes:
 
 - **Simulated (default):** fully offline, deterministic, no cluster, no Postgres, no OpenAI key required.
@@ -34,7 +34,7 @@ The demo runs: watcher detect → proposal queued → approval action → PR URL
 You can run Postgres 17 + pgvector + pgmq directly on this machine (no Docker required).
 
 Set:
-- `KUBENIVARAK_STORE=postgres` (or `auto` to fallback to memory if unreachable)
+- `HAVCON_STORE=postgres` (or `auto` to fallback to memory if unreachable)
 - `DATABASE_URL=...`
 
 ## Proving the queue against real Postgres
@@ -42,7 +42,7 @@ Set:
 No Docker daemon is required for this proof path.
 
 ```bash
-export KUBENIVARAK_PG_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+export HAVCON_PG_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
 ./scripts/setup_postgres.sh
 ```
 
@@ -57,8 +57,8 @@ kubectl apply -k manifests/overlays/dev
 ```
 
 Set:
-- `KUBENIVARAK_CLUSTER=kubernetes`
-- `KUBENIVARAK_COST=opencost`
+- `HAVCON_CLUSTER=kubernetes`
+- `HAVCON_COST=opencost`
 - `K8S_MCP_URL`, `OPENCOST_MCP_URL`, `OPENCOST_API_URL`
 
 ## Environments (Kustomize)
@@ -68,10 +68,10 @@ the differences. Nothing is duplicated between environments.
 
 | Overlay | Cluster | Namespace | Watcher |
 |:--|:--|:--|:--|
-| `prod` | AWS account 1 | `kubenivarak` | every 5 min |
-| `staging` | AWS account 2 | `kubenivarak` | every 10 min |
-| `prod-dr` | GCP account | `kubenivarak` | every 5 min |
-| `dev` | KubeKloud dev | `kubenivarak` | every 30 min |
+| `prod` | AWS account 1 | `havcon` | every 5 min |
+| `staging` | AWS account 2 | `havcon` | every 10 min |
+| `prod-dr` | GCP account | `havcon` | every 5 min |
+| `dev` | KubeKloud dev | `havcon` | every 30 min |
 
 Render and apply:
 
@@ -85,15 +85,15 @@ kubectl diff -k manifests/overlays/prod          # preview the change
 complete once an overlay is applied on top. Use `-k` against an overlay.
 
 Each overlay sets its own image tag, GitOps folder (`GITHUB_ENV_DIR`), Slack channel, watcher schedule and ingress host.
-The namespace stays `kubenivarak` everywhere because each environment is its own cluster.
+The namespace stays `havcon` everywhere because each environment is its own cluster.
 
 ## Deploy the gateway and watcher in-cluster
 
 Build and push the image first, then apply an overlay:
 
 ```bash
-docker build -t ghcr.io/santoshkatageri/kubenivarak:0.1.0 .
-docker push ghcr.io/santoshkatageri/kubenivarak:0.1.0
+docker build -t ghcr.io/santoshkatageri/havcon:0.1.0 .
+docker push ghcr.io/santoshkatageri/havcon:0.1.0
 
 kubectl apply -k manifests/overlays/prod
 ```
@@ -102,8 +102,8 @@ Create the credentials Secret out of band; `manifests/base/secret.example.yaml` 
 and is not part of any overlay:
 
 ```bash
-kubectl -n kubenivarak create secret generic kubenivarak-secrets \
-  --from-literal=DATABASE_URL="postgresql://user:password@postgres:5432/kubenivarak" \
+kubectl -n havcon create secret generic havcon-secrets \
+  --from-literal=DATABASE_URL="postgresql://user:password@postgres:5432/havcon" \
   --from-literal=SLACK_BOT_TOKEN="<slack-bot-token>" \
   --from-literal=SLACK_SIGNING_SECRET="<slack-signing-secret>" \
   --from-literal=GITHUB_TOKEN="<github-token>" \
@@ -116,11 +116,11 @@ What gets created:
 
 | Object | Purpose |
 |:--|:--|
-| `ConfigMap/kubenivarak-config` | Non-secret settings, `KUBENIVARAK_ALLOW_UNSIGNED=0` |
-| `Deployment/kubenivarak-gateway` | FastAPI on `:8000`, one replica, `/healthz` probes |
-| `Service/kubenivarak-gateway` | ClusterIP `:80` to the container's `http` port |
-| `Ingress/kubenivarak-gateway` | `/slack` and `/healthz` over TLS; host comes from the overlay |
-| `CronJob/kubenivarak-watcher` | `python -m src.workflows.watcher --once`, schedule from the overlay |
+| `ConfigMap/havcon-config` | Non-secret settings, `HAVCON_ALLOW_UNSIGNED=0` |
+| `Deployment/havcon-gateway` | FastAPI on `:8000`, one replica, `/healthz` probes |
+| `Service/havcon-gateway` | ClusterIP `:80` to the container's `http` port |
+| `Ingress/havcon-gateway` | `/slack` and `/healthz` over TLS; host comes from the overlay |
+| `CronJob/havcon-watcher` | `python -m src.workflows.watcher --once`, schedule from the overlay |
 
 Point Slack's Event Subscriptions at `https://<overlay-host>/slack/events` and Interactivity at
 `https://<overlay-host>/slack/actions` once the ingress has a certificate.
@@ -142,7 +142,7 @@ Endpoints:
 
 Signature verification rules:
 - Enforced whenever `SLACK_SIGNING_SECRET` is set.
-- Can only be bypassed if `SLACK_SIGNING_SECRET` is empty **and** `KUBENIVARAK_ALLOW_UNSIGNED=1`.
+- Can only be bypassed if `SLACK_SIGNING_SECRET` is empty **and** `HAVCON_ALLOW_UNSIGNED=1`.
 
 ## Environment variables
 
@@ -150,10 +150,10 @@ Signature verification rules:
 |---|---|---|
 | `OPENAI_API_KEY` | empty | If set, uses ChatOpenAI; else offline model |
 | `OPENAI_MODEL` | `gpt-4o` | OpenAI model name |
-| `KUBENIVARAK_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
-| `KUBENIVARAK_COST` | `simulated` | `simulated` or `opencost` |
-| `KUBENIVARAK_STORE` | `auto` | `auto`, `postgres`, `memory` |
-| `KUBENIVARAK_ALLOW_UNSIGNED` | `0` | Allow unsigned Slack requests only when secret empty |
+| `HAVCON_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
+| `HAVCON_COST` | `simulated` | `simulated` or `opencost` |
+| `HAVCON_STORE` | `auto` | `auto`, `postgres`, `memory` |
+| `HAVCON_ALLOW_UNSIGNED` | `0` | Allow unsigned Slack requests only when secret empty |
 | `WATCHER_COOLDOWN_SECONDS` | `900` | Incident dedup cooldown |
 | `DATABASE_URL` | local postgres URL | Postgres connection string |
 | `K8S_MCP_URL` | `http://localhost:8080/sse` | Kubernetes MCP URL |
@@ -161,7 +161,7 @@ Signature verification rules:
 | `OPENCOST_API_URL` | `http://localhost:9003` | OpenCost HTTP API base |
 | `SLACK_BOT_TOKEN` | empty | Slack bot token |
 | `SLACK_SIGNING_SECRET` | empty | Slack request verification secret |
-| `SLACK_ALERT_CHANNEL` | `#kubenivarak-alerts` | Default channel |
+| `SLACK_ALERT_CHANNEL` | `#havcon-alerts` | Default channel |
 | `GITHUB_TOKEN` | empty | GitHub token for PR creation |
 | `GITHUB_REPO` | empty | `org/repo` for GitOps PR |
 | `GITHUB_BASE_BRANCH` | `main` | Base branch for PR |

@@ -1,6 +1,6 @@
-# KubeNivarak — Architecture
+# Havcon — Architecture
 
-KubeNivarak is a human-in-the-loop DevOps + FinOps agent for Kubernetes. It watches a cluster for
+Havcon is a human-in-the-loop DevOps + FinOps agent for Kubernetes. It watches a cluster for
 crashing workloads, diagnoses them with an LLM supervisor that coordinates two specialists, prices the
 impact in dollars, and asks a human in Slack to approve a GitOps pull request. Nothing is written to a
 cluster: the only side effect is a pull request, and only after a person clicks Approve.
@@ -71,7 +71,7 @@ or without PostgreSQL.
 
 ## 3. The agent graph
 
-`build_kubenivarak_graph()` compiles a LangGraph `StateGraph` over `AgentState`
+`build_havcon_graph()` compiles a LangGraph `StateGraph` over `AgentState`
 (`messages`, `thread_id`, `iterations`, `next_worker`).
 
 ```
@@ -144,7 +144,7 @@ join key between Slack button, queue row and audit trail.
 |:--|:--|:--|
 | Authenticity | HMAC-SHA256 over `v0:timestamp:body`, compared with `compare_digest` | `_verify_slack_signature` |
 | Replay | Requests older than 300 seconds rejected | same |
-| Fail-closed | Empty signing secret is rejected unless `KUBENIVARAK_ALLOW_UNSIGNED=1` | `_should_allow_unsigned` |
+| Fail-closed | Empty signing secret is rejected unless `HAVCON_ALLOW_UNSIGNED=1` | `_should_allow_unsigned` |
 | Double click | In-process `_processed_action_ids` set under a lock | `process_slack_action_payload` |
 | Double spend | Queue message archived on first read, so a second read returns `None` | `read_and_archive_proposal` |
 | Auditability | Every transition appends to `audit_logs` with actor and JSONB payload | `src/db.py` |
@@ -182,14 +182,14 @@ Every external dependency has a fallback, which is why the suite runs with no cr
 | Dependency | Real mode | Fallback | Trigger |
 |:--|:--|:--|:--|
 | LLM | `ChatOpenAI` | deterministic offline model | `OPENAI_API_KEY` empty |
-| Cluster reads | `kubernetes` client | `SimulatedClusterProvider` | `KUBENIVARAK_CLUSTER=simulated` |
-| Cost reads | OpenCost HTTP API | `SimulatedCostProvider` | `KUBENIVARAK_COST=simulated` |
+| Cluster reads | `kubernetes` client | `SimulatedClusterProvider` | `HAVCON_CLUSTER=simulated` |
+| Cost reads | OpenCost HTTP API | `SimulatedCostProvider` | `HAVCON_COST=simulated` |
 | Tool transport | MCP over SSE | local LangChain tools | MCP server unreachable |
-| Store | `PostgresStore` | `MemoryStore` | `KUBENIVARAK_STORE=memory`, or `auto` with a failed ping |
+| Store | `PostgresStore` | `MemoryStore` | `HAVCON_STORE=memory`, or `auto` with a failed ping |
 | Slack replies | `chat.postMessage` | log line only | `SLACK_BOT_TOKEN` empty |
 | PR creation | PyGithub | test double injected as `pr_creator` | tests |
 
-`KUBENIVARAK_STORE=postgres` is the strict setting: it still falls back, but logs a warning, so a
+`HAVCON_STORE=postgres` is the strict setting: it still falls back, but logs a warning, so a
 production deployment should assert on the store type rather than trust silence.
 
 ---
@@ -199,17 +199,17 @@ production deployment should assert on the store type rather than trust silence.
 ### 8.1 What the manifests install today
 
 ```
-namespace: kubenivarak                     (same name in every environment; each is its own cluster)
-  ServiceAccount  kubenivarak-agent        <- used by both workloads
-  ClusterRole     kubenivarak-readonly     <- get/list/watch only
-  ClusterRoleBinding kubenivarak-readonly-binding
-  ConfigMap       kubenivarak-config       <- manifests/base/config.yaml
-  Secret          kubenivarak-secrets      <- manifests/base/secret.example.yaml (template, empty)
+namespace: havcon                     (same name in every environment; each is its own cluster)
+  ServiceAccount  havcon-agent        <- used by both workloads
+  ClusterRole     havcon-readonly     <- get/list/watch only
+  ClusterRoleBinding havcon-readonly-binding
+  ConfigMap       havcon-config       <- manifests/base/config.yaml
+  Secret          havcon-secrets      <- manifests/base/secret.example.yaml (template, empty)
   Deployment      opencost                 <- manifests/base/opencost.yaml
   Deployment      mcp-servers              <- manifests/base/mcp-servers.yaml (k8s + opencost MCP)
   Deployment      gateway                  <- manifests/base/gateway.yaml, uvicorn on :8000
-  Service         kubenivarak-gateway      <- ClusterIP :80 -> targetPort http
-  Ingress         kubenivarak-gateway      <- /slack and /healthz over TLS
+  Service         havcon-gateway      <- ClusterIP :80 -> targetPort http
+  Ingress         havcon-gateway      <- /slack and /healthz over TLS
   CronJob         watcher                  <- manifests/base/watcher-cronjob.yaml, --once
 ```
 
@@ -224,8 +224,8 @@ The gateway needs a public HTTPS ingress because Slack posts to `/slack/events` 
 The watcher is a batch process, so a CronJob fits better than a long-lived loop; the CLI implements
 `--once` only and exits with an error in continuous mode.
 
-Both workloads read non-secret settings from `kubenivarak-config` and credentials from
-`kubenivarak-secrets`; no manifest carries a literal credential. The gateway runs a single replica on
+Both workloads read non-secret settings from `havcon-config` and credentials from
+`havcon-secrets`; no manifest carries a literal credential. The gateway runs a single replica on
 purpose, because its double-click guard is an in-process set. Both run as UID 10001 with a read-only
 root filesystem, all capabilities dropped and `RuntimeDefault` seccomp.
 
@@ -248,34 +248,36 @@ zones, and only two of them are deployed.
 
 ### 8.3 Hub hosting options
 
-Three placements were considered for the control hub. The current manifests implement option A
-implicitly, because every overlay installs the whole stack.
+Three placements were evaluated for the control hub.
 
 | Option | Hub runs as | Assessment |
 |:--|:--|:--|
-| A. Namespace in every target cluster | Full stack in each of dev, staging, prod, prod-dr | Rejected. Four copies to upgrade, four databases, no cross-environment incident view, and a prod outage takes down the tooling that has to report it |
-| B. Dedicated hub cluster | One small Kubernetes cluster plus Postgres | Workable. Costs a cluster whose only workload is a webhook, a queue and some timers |
-| C. Serverless hub | API Gateway, Lambda, Step Functions, SQS, EventBridge Scheduler, ECS Fargate, Aurora Serverless v2 | Recommended for prod. Nothing to run between incidents, and timers plus human-approval waits are native |
+| A. Namespace in every target cluster | Full stack in each of dev, staging, prod, prod-dr | Rejected. Four upgrade points, four data stores, and no global incident view |
+| B. Dedicated hub cluster | One Kubernetes cluster with Postgres | Accepted baseline. Keeps one control plane for all spokes and uses the same operational toolchain |
+| C. Serverless hub | API Gateway + Lambda + Step Functions + SQS + Fargate + Aurora | Deferred. Operationally viable but adds a second toolchain and migration complexity before MVP |
 
-**Decision:** option C for the prod hub, option B for dev (the existing kn-dev single node, already
-inside the resource budget in the dev runbook), and spokes only for staging, prod and prod-dr.
-No hub namespace is added to the prod cluster.
+**Decision for MVP:** containerized control hub on Kubernetes (option B), with spoke clusters dialing
+out to that hub. This keeps architecture and operations uniform while preserving a direct path to T2.
 
-Component placement under option C:
+The hub is deployed as three runtime deployments:
 
-| Hub job | Service | Reason |
+| Deployment | Responsibilities |
+|:--|:--|
+| `gateway` | Slack ingress (`/slack/events`, `/slack/actions`), approval intake, PR trigger |
+| `control-worker` | Incident lifecycle orchestration, task/escalation scheduling, governance steps |
+| `agent-runtime` | LangGraph supervisor + DevOps/FinOps specialists, MCP client calls, report generation |
+
+All control-plane state stays in Postgres (`pgvector` + `pgmq`).
+
+Runtime tiers:
+
+| Tier | Purpose | Shape |
 |:--|:--|:--|
-| Slack webhook `/slack/events`, `/slack/actions` | API Gateway + Lambda | Slack requires a reply within 3 s; the function acknowledges and enqueues |
-| Approval queue | SQS | Replaces `pgmq`, which is not available on managed Postgres |
-| Incident lifecycle, SLA timers, approval waits | Step Functions | Wait states and task tokens hold an approval for hours without holding compute |
-| Status-update cadence, escalation timers | EventBridge Scheduler | Replaces in-process timers, survives restarts |
-| Timeline, executive summary, PIR drafting | Lambda | Short and event-triggered |
-| LangGraph supervisor and ReAct agents | ECS Fargate | The 15-minute Lambda limit and cold starts break long agent runs, and MCP over `stdio` needs a long-lived process |
-| Data store | Aurora Serverless v2 Postgres | `pgvector` is supported; `pgmq` is not, hence SQS |
+| T0 | local development | Docker Compose on a VM |
+| T1 | single-node cluster | k3s (`kn-dev`) with in-cluster ingress |
+| T2 | managed HA | managed Kubernetes + managed Postgres |
 
-Two constraints come with option C: MCP clients must move to Fargate or to HTTP transport, because
-`stdio` does not work in Lambda; and the estate runs two toolchains, serverless for the hub and
-Kubernetes for the spokes.
+Serverless hub remains a future option after MVP hardening, not the active recommendation.
 
 ### 8.4 Spoke contents
 
@@ -283,9 +285,9 @@ Each target cluster runs the same small set, installed from a `spoke` overlay ra
 all-in-one base:
 
 ```
-namespace: kubenivarak
-  ServiceAccount  kubenivarak-agent        <- get/list/watch only
-  ClusterRole     kubenivarak-readonly
+namespace: havcon
+  ServiceAccount  havcon-agent        <- get/list/watch only
+  ClusterRole     havcon-readonly
   Deployment      mcp-servers              <- Kubernetes MCP, read-only
   Deployment      opencost                 <- cost model, reads Prometheus
   CronJob         watcher                  <- --once, posts incidents outbound to the hub
@@ -297,7 +299,7 @@ the internet, which matters for kn-dev, where only 80 and 443 are reachable.
 
 ### 8.5 Execution plane
 
-The execution plane is the path an approved change takes to a cluster. KubeNivarak never writes to a
+The execution plane is the path an approved change takes to a cluster. Havcon never writes to a
 cluster API:
 
 1. The gateway records the human approval in `audit_logs`.
@@ -327,5 +329,5 @@ These are real and unproven, not oversights in the description:
   is in-process, so `WATCHER_COOLDOWN_SECONDS` does not carry across runs.
 - `estimated_monthly_savings` in the watcher path is a fixed `138.70`, not derived from the cost provider.
 - No real `kind` cluster run, no real Slack app, no real GitHub PR has been exercised end to end.
-- `DATABASE_URL` and `docker-compose.yml` still carry a literal default password.
-- The image tag `0.1.0` is referenced by both workloads but no registry push or CI build exists yet.
+- Defaults were sanitized to placeholders; production values must come from Secrets/env at deploy time.
+- Runtime image/version promotion is still manual; CI image build and promotion gates are pending.

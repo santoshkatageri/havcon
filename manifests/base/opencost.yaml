@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: opencost
-  namespace: kubenivarak
+  namespace: havcon
   labels:
     app: opencost
 spec:
@@ -15,10 +15,10 @@ spec:
       labels:
         app: opencost
     spec:
-      serviceAccountName: kubenivarak-agent
+      serviceAccountName: havcon-agent
       containers:
         - name: opencost
-          image: quay.io/kubecost1/kubecost-cost-model:latest
+          image: quay.io/kubecost1/kubecost-cost-model:prod-2.5.3-ubi9-v2s2
           ports:
             - containerPort: 9003
           env:
@@ -36,7 +36,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: opencost
-  namespace: kubenivarak
+  namespace: havcon
 spec:
   selector:
     app: opencost

@@ -2,20 +2,20 @@
 set -euo pipefail
 
 PG_VERSION="17"
-CLUSTER_NAME="kubenivarak"
+CLUSTER_NAME="havcon"
 PG_PORT="55432"
 PG_HOST="127.0.0.1"
-DB_NAME="kubenivarak"
-DB_USER="kubenivarak"
+DB_NAME="havcon"
+DB_USER="havcon"
 PG_CONFIG_BIN="/usr/lib/postgresql/17/bin/pg_config"
 
-if [[ -z "${KUBENIVARAK_PG_PASSWORD:-}" ]]; then
-  echo "ERROR: KUBENIVARAK_PG_PASSWORD must be set in the environment." >&2
-  echo "Example: export KUBENIVARAK_PG_PASSWORD=\"$(openssl rand -base64 24 | tr -d '=+/' | cut -c1-24)\"" >&2
+if [[ -z "${HAVCON_PG_PASSWORD:-}" ]]; then
+  echo "ERROR: HAVCON_PG_PASSWORD must be set in the environment." >&2
+  echo "Example: export HAVCON_PG_PASSWORD=\"$(openssl rand -base64 24 | tr -d '=+/' | cut -c1-24)\"" >&2
   exit 1
 fi
 
-dsn="postgresql://${DB_USER}:${KUBENIVARAK_PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${DB_NAME}"
+dsn="postgresql://${DB_USER}:${HAVCON_PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${DB_NAME}"
 
 sudo -n apt-get update
 sudo -n apt-get install -y postgresql-17 postgresql-17-pgvector postgresql-server-dev-17 postgresql-client-17
@@ -42,9 +42,9 @@ sudo -n -u postgres psql -p "${PG_PORT}" -v ON_ERROR_STOP=1 <<SQL
 DO \$\$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${DB_USER}') THEN
-        CREATE ROLE ${DB_USER} LOGIN PASSWORD '${KUBENIVARAK_PG_PASSWORD}';
+        CREATE ROLE ${DB_USER} LOGIN PASSWORD '${HAVCON_PG_PASSWORD}';
     ELSE
-        ALTER ROLE ${DB_USER} LOGIN PASSWORD '${KUBENIVARAK_PG_PASSWORD}';
+        ALTER ROLE ${DB_USER} LOGIN PASSWORD '${HAVCON_PG_PASSWORD}';
     END IF;
 END
 \$\$;
@@ -155,4 +155,4 @@ echo "Postgres cluster ready: version=${PG_VERSION}, cluster=${CLUSTER_NAME}, ho
 echo "Database: ${DB_NAME}, Role: ${DB_USER}"
 echo "PGMQ install method: ${PGMQ_METHOD}"
 echo "Export this DSN for tests:"
-echo "export KUBENIVARAK_TEST_DATABASE_URL='${dsn}'"
+echo "export HAVCON_TEST_DATABASE_URL='${dsn}'"

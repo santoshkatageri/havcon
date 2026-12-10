@@ -21,7 +21,7 @@ class RouteDecision(BaseModel):
 
 
 SUPERVISOR_PROMPT = (
-    "You are KubeNivarak Supervisor coordinating a DevOps SRE and a FinOps Architect. "
+    "You are Havcon Supervisor coordinating a DevOps SRE and a FinOps Architect. "
     "1. Route cluster diagnostics, pod crashes, and YAML patches to 'devops_agent'. "
     "2. Route namespace spend, idle resource calculations, and node pricing to 'finops_agent'. "
     "3. Once both health and cost perspectives have been gathered (or max steps reached), choose 'FINISH'."
@@ -42,7 +42,7 @@ def _invoke_tool_safe(tools: list, name: str, args: dict):
     return tool.invoke(args)
 
 
-def build_kubenivarak_graph(
+def build_havcon_graph(
     k8s_tools: list,
     opencost_tools: list,
     llm: BaseChatModel | None = None,

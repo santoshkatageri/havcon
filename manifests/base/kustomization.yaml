@@ -18,5 +18,5 @@ resources:
 
 labels:
   - pairs:
-      app.kubernetes.io/part-of: kubenivarak
+      app.kubernetes.io/part-of: havcon
     includeSelectors: false

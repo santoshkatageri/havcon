@@ -14,7 +14,7 @@ def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> 
     repo = gh.get_repo(settings.github_repo)
     base_ref = repo.get_git_ref(f"heads/{settings.github_base_branch}")
 
-    branch_name = f"kubenivarak/rightsize-{proposal['namespace']}-{proposal['deployment_name']}-{proposal['thread_id']}"
+    branch_name = f"havcon/rightsize-{proposal['namespace']}-{proposal['deployment_name']}-{proposal['thread_id']}"
     repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=base_ref.object.sha)
 
     file_path = proposal["file_path"].lstrip("/")
@@ -26,7 +26,7 @@ def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> 
     if file_path.startswith("/") or ".." in PurePosixPath(file_path).parts:
         raise ValueError(f"Unsafe file_path for GitHub PR: {file_path}")
     patch_note = (
-        f"# KubeNivarak Proposed Patch (Approved by {approved_by})\n"
+        f"# Havcon Proposed Patch (Approved by {approved_by})\n"
         f"{proposal['proposed_yaml_patch']}\n"
     )
 
@@ -49,7 +49,7 @@ def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> 
         )
 
     pr = repo.create_pull(
-        title=f"[KubeNivarak] Rightsize {proposal['namespace']}/{proposal['deployment_name']} (Save ${proposal['estimated_monthly_savings']:.2f}/mo)",
+        title=f"[Havcon] Rightsize {proposal['namespace']}/{proposal['deployment_name']} (Save ${proposal['estimated_monthly_savings']:.2f}/mo)",
         body=(
             f"### Automated DevOps + FinOps Remediation\n"
             f"- **Approved By:** `{approved_by}`\n"

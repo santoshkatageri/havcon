@@ -1,4 +1,4 @@
-# KubeNivarak runtime image.
+# Havcon runtime image.
 #
 # The application imports through the `src.` package prefix and is run from the repository
 # root, so the code is copied in place with PYTHONPATH=/app rather than installed as a wheel.

@@ -13,13 +13,13 @@ from urllib.parse import parse_qs
 from fastapi import FastAPI, HTTPException, Request
 from slack_sdk import WebClient
 
-from src.agents.supervisor import build_kubenivarak_graph
+from src.agents.supervisor import build_havcon_graph
 from src.api.github_pr import create_gitops_remediation_pr
 from src.config import settings
 from src.db import log_audit_event, read_and_archive_proposal
 from src.mcp_client import load_cluster_tools
 
-app = FastAPI(title="KubeNivarak Human-in-the-Loop Gateway")
+app = FastAPI(title="Havcon Human-in-the-Loop Gateway")
 logger = logging.getLogger(__name__)
 
 _processed_action_ids: set[int] = set()
@@ -32,7 +32,7 @@ def healthz():
 
 
 def _should_allow_unsigned() -> bool:
-    return settings.slack_signing_secret.strip() == "" and settings.kubenivarak_allow_unsigned == 1
+    return settings.slack_signing_secret.strip() == "" and settings.havcon_allow_unsigned == 1
 
 
 def _verify_slack_signature(raw_body: bytes, timestamp: str | None, signature: str | None):
@@ -62,7 +62,7 @@ def _verify_slack_signature(raw_body: bytes, timestamp: str | None, signature: s
 
 async def _run_graph_for_text(text: str) -> str:
     k8s_tools, opencost_tools = await load_cluster_tools()
-    graph = build_kubenivarak_graph(k8s_tools, opencost_tools)
+    graph = build_havcon_graph(k8s_tools, opencost_tools)
     from langchain_core.messages import HumanMessage
 
     result = await graph.ainvoke(
