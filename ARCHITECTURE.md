@@ -196,6 +196,8 @@ production deployment should assert on the store type rather than trust silence.
 
 ## 8. Deployment topology
 
+### 8.1 What the manifests install today
+
 ```
 namespace: kubenivarak                     (same name in every environment; each is its own cluster)
   ServiceAccount  kubenivarak-agent        <- used by both workloads
@@ -230,6 +232,89 @@ root filesystem, all capabilities dropped and `RuntimeDefault` seccomp.
 The image is built from `Dockerfile`. It installs dependencies from `pyproject.toml` and copies the
 source with `PYTHONPATH=/app` instead of installing a wheel, because the wheel flattens the modules to
 top level and would break every `from src...` import.
+
+### 8.2 Physical zones
+
+The logical planes in section 2 do not map one-to-one onto clusters. Physically there are three
+zones, and only two of them are deployed.
+
+| Zone | Deployed? | Contents |
+|:--|:--|:--|
+| Client | No | Slack (hosted service) and the humans using it. The only artefact is the Slack app registration, whose request URL points at the hub |
+| Control hub | Yes, once | Approval gateway, supervisor and specialist agents, incident orchestrator, document generator, scheduled jobs, policy loader, and the Postgres data store |
+| Spoke | Yes, once per target cluster | Watcher, Kubernetes MCP server, OpenCost, read-only service account, and the GitOps controller |
+
+`prod-dr` is a spoke like any other, but it never receives automated remediation.
+
+### 8.3 Hub hosting options
+
+Three placements were considered for the control hub. The current manifests implement option A
+implicitly, because every overlay installs the whole stack.
+
+| Option | Hub runs as | Assessment |
+|:--|:--|:--|
+| A. Namespace in every target cluster | Full stack in each of dev, staging, prod, prod-dr | Rejected. Four copies to upgrade, four databases, no cross-environment incident view, and a prod outage takes down the tooling that has to report it |
+| B. Dedicated hub cluster | One small Kubernetes cluster plus Postgres | Workable. Costs a cluster whose only workload is a webhook, a queue and some timers |
+| C. Serverless hub | API Gateway, Lambda, Step Functions, SQS, EventBridge Scheduler, ECS Fargate, Aurora Serverless v2 | Recommended for prod. Nothing to run between incidents, and timers plus human-approval waits are native |
+
+**Decision:** option C for the prod hub, option B for dev (the existing kn-dev single node, already
+inside the resource budget in the dev runbook), and spokes only for staging, prod and prod-dr.
+No hub namespace is added to the prod cluster.
+
+Component placement under option C:
+
+| Hub job | Service | Reason |
+|:--|:--|:--|
+| Slack webhook `/slack/events`, `/slack/actions` | API Gateway + Lambda | Slack requires a reply within 3 s; the function acknowledges and enqueues |
+| Approval queue | SQS | Replaces `pgmq`, which is not available on managed Postgres |
+| Incident lifecycle, SLA timers, approval waits | Step Functions | Wait states and task tokens hold an approval for hours without holding compute |
+| Status-update cadence, escalation timers | EventBridge Scheduler | Replaces in-process timers, survives restarts |
+| Timeline, executive summary, PIR drafting | Lambda | Short and event-triggered |
+| LangGraph supervisor and ReAct agents | ECS Fargate | The 15-minute Lambda limit and cold starts break long agent runs, and MCP over `stdio` needs a long-lived process |
+| Data store | Aurora Serverless v2 Postgres | `pgvector` is supported; `pgmq` is not, hence SQS |
+
+Two constraints come with option C: MCP clients must move to Fargate or to HTTP transport, because
+`stdio` does not work in Lambda; and the estate runs two toolchains, serverless for the hub and
+Kubernetes for the spokes.
+
+### 8.4 Spoke contents
+
+Each target cluster runs the same small set, installed from a `spoke` overlay rather than the current
+all-in-one base:
+
+```
+namespace: kubenivarak
+  ServiceAccount  kubenivarak-agent        <- get/list/watch only
+  ClusterRole     kubenivarak-readonly
+  Deployment      mcp-servers              <- Kubernetes MCP, read-only
+  Deployment      opencost                 <- cost model, reads Prometheus
+  CronJob         watcher                  <- --once, posts incidents outbound to the hub
+  GitOps controller                        <- Argo CD, syncs envs/<env> from ship-boring-ops
+```
+
+Spokes call out to the hub; the hub does not call in. That keeps every cluster's API server closed to
+the internet, which matters for kn-dev, where only 80 and 443 are reachable.
+
+### 8.5 Execution plane
+
+The execution plane is the path an approved change takes to a cluster. KubeNivarak never writes to a
+cluster API:
+
+1. The gateway records the human approval in `audit_logs`.
+2. The bot opens a pull request against `ship-boring-ops`.
+3. A human merges it.
+4. The GitOps controller in the target cluster pulls the change and applies it.
+
+Nothing deploys this plane today: changes are applied by hand with `kubectl apply -k`. Adding a
+controller per cluster is what turns the plane into an actual mechanism rather than a convention.
+
+### 8.6 Consequences for the code
+
+- `manifests/base` splits into a `hub` part (gateway, agents, data) and a `spoke` part (watcher, MCP,
+  OpenCost, read-only RBAC, GitOps controller).
+- Every incident, audit row and pull request carries the cluster and environment it came from, so one
+  hub can serve several clusters.
+- `ship-boring-ops` gains a GitOps controller per environment.
 
 ---
 
