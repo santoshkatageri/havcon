@@ -62,6 +62,11 @@ class FakeCluster:
     def get_pod_logs(self, namespace, pod_name, tail_lines=50):
         return "boom"
 
+    argo = None
+
+    def argo_app(self, namespace, name):
+        return self.argo
+
     def apply_container_patch(self, namespace, name, container, changes):
         self.patched.append((namespace, name, container, changes))
 

@@ -26,6 +26,10 @@ class ClusterProvider(Protocol):
         """Rollout history newest first: [{"revision": int, "containers": [dict, ...]}]."""
         ...
 
+    def argo_app(self, namespace: str, name: str) -> str | None:
+        """Name of the Argo CD Application tracking this Deployment, if any."""
+        ...
+
     def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
         """Write path used only by the explicit auto-heal policy."""
         ...

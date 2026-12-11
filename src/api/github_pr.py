@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,27 @@ def _dry_run_pr(proposal: dict[str, Any], path: str) -> str:
     proposed.write_text(after)
     print(f"DRY-RUN GitOps PR for {path}:\n{unified_diff(before, after, path)}")
     return f"dry-run://{proposed}"
+
+
+def push_remediation(proposal: dict[str, Any]) -> str:
+    """Commit the fix into the local GitOps checkout and push the checked-out branch."""
+    rem = proposal["remediation"]
+    path = manifest_path(proposal["namespace"], proposal["deployment_name"])
+    root = Path(settings.havcon_gitops_local_dir)
+    if not (root / path).is_file():
+        raise ValueError(f"GitOps checkout {root} has no {path}")
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    git("pull", "--rebase", "--autostash")
+    target = root / path
+    target.write_text(_patched_manifest(proposal, target.read_text()))
+    git("add", path)
+    git("-c", "user.name=HavCon", "-c", "user.email=havcon@users.noreply.github.com", "commit", "-m",
+        f"fix(havcon): {rem['summary']} ({proposal['namespace']}/{proposal['deployment_name']})")
+    git("push", "origin", "HEAD")
+    return git("rev-parse", "--short", "HEAD")
 
 
 def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> str:

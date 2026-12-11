@@ -10,12 +10,17 @@ from src.providers.tools import get_local_provider_tools
 logger = logging.getLogger(__name__)
 
 
+def _transport_for(url: str) -> str:
+    """``.../sse`` endpoints speak SSE; anything else (e.g. ``.../mcp``) is streamable HTTP."""
+    return "sse" if url.rstrip("/").endswith("/sse") else "streamable_http"
+
+
 async def _try_load_server_tools(server_name: str, server_url: str) -> list:
     client = MultiServerMCPClient(
         {
             server_name: {
                 "url": server_url,
-                "transport": "sse",
+                "transport": _transport_for(server_url),
             }
         }
     )

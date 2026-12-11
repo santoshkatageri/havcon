@@ -157,6 +157,15 @@ class KubernetesClusterProvider(ClusterProvider):
             revisions.append({"revision": rev, "containers": _containers_as_dicts(rs.spec.template.spec.containers)})
         return sorted(revisions, key=lambda r: r["revision"], reverse=True)
 
+    def argo_app(self, namespace: str, name: str) -> str | None:
+        meta = self.apps.read_namespaced_deployment(name=name, namespace=namespace).metadata
+        # Argo CD's default tracking: label argocd.argoproj.io/instance, or the annotation
+        # argocd.argoproj.io/tracking-id = "<app>:<group>/<kind>:<ns>/<name>".
+        tracking = (meta.annotations or {}).get("argocd.argoproj.io/tracking-id")
+        if tracking:
+            return tracking.split(":", 1)[0]
+        return (meta.labels or {}).get("argocd.argoproj.io/instance")
+
     def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
         from src.remediation import apply_container_changes
 

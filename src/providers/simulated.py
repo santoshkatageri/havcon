@@ -158,6 +158,9 @@ class SimulatedClusterProvider(ClusterProvider):
     def list_revisions(self, namespace: str, name: str) -> list[dict]:
         return []
 
+    def argo_app(self, namespace: str, name: str) -> str | None:
+        return None
+
     def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
         raise NotImplementedError("The simulated cluster is read-only")
 

@@ -52,7 +52,11 @@ class Settings(BaseSettings):
     havcon_dry_run: int = 0
     # Directory holding a checkout of the GitOps repo, used by the dry-run PR renderer.
     havcon_gitops_local_dir: str = ""
-    github_manifest_path: str = "{namespace}/{workload}.yaml"
+    # Commit remediations straight into the local GitOps checkout and push it (used for
+    # Argo CD-managed workloads in auto mode, where a direct patch would be reverted).
+    havcon_gitops_push: int = 0
+    # Manifest location inside the GitOps repo, after the optional GITHUB_ENV_DIR prefix.
+    github_manifest_path: str = "{workload}/deployment.yaml"
     slack_approver_ids: str = ""  # comma-separated Slack user ids allowed to approve; empty = anyone
 
     slack_bot_token: str = ""
