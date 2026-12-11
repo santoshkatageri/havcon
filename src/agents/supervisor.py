@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from src.agents.devops_agent import create_devops_specialist
 from src.agents.finops_agent import create_finops_specialist
+from src.diagnosis import classify_logs, pick_reason
 from src.llm import get_chat_model
 from src.state import AgentState
 
@@ -29,17 +30,108 @@ SUPERVISOR_PROMPT = (
 
 
 def _find_tool(tools: list, name: str):
+    """Exact name first; otherwise match on the part after the ``cluster_``/``cost_``
+    prefix so MCP servers that name tools differently (``list_pods``) still resolve."""
     for tool in tools:
         if getattr(tool, "name", "") == name:
+            return tool
+    bare = name.split("_", 1)[1] if "_" in name else name
+    for tool in tools:
+        tool_name = getattr(tool, "name", "")
+        if tool_name == bare or tool_name.endswith(f"_{bare}"):
             return tool
     return None
 
 
-def _invoke_tool_safe(tools: list, name: str, args: dict):
+async def _invoke_tool_safe(tools: list, name: str, args: dict):
     tool = _find_tool(tools, name)
     if not tool:
         return {"error": f"tool {name} not available"}
-    return tool.invoke(args)
+    try:
+        # ainvoke works for both sync (local) and async-only (MCP) tools.
+        return await tool.ainvoke(args)
+    except Exception as exc:  # a failing tool must not abort the whole triage
+        return {"error": f"tool {name} failed: {exc}"}
+
+
+def _as_list(value) -> list[dict]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _num(data, key: str) -> float:
+    try:
+        return float(data.get(key, 0.0)) if isinstance(data, dict) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+async def offline_devops_analysis(k8s_tools: list, incident: dict | None) -> str:
+    """Deterministic diagnosis built from tool output for the incident's own
+    namespace/pod. Without an incident it scans for the first unhealthy pod."""
+    pods = _as_list(await _invoke_tool_safe(k8s_tools, "cluster_list_pods", {"namespace": (incident or {}).get("namespace", "all")}))
+    if not incident:
+        for pod in pods:
+            reason = pick_reason(pod.get("reason", ""), [c.get("reason", "") for c in pod.get("container_statuses", [])])
+            if reason:
+                incident = {"namespace": pod["namespace"], "pod_name": pod["pod_name"], "workload": pod["workload"], "reason": reason}
+                break
+    if not incident:
+        return "[DevOps Analysis]\nRoot cause: no crashing workload found.\nSuggested action: no action required."
+
+    ns, pod_name, workload, reason = incident["namespace"], incident["pod_name"], incident["workload"], incident["reason"]
+    events = _as_list(await _invoke_tool_safe(k8s_tools, "cluster_list_namespace_events", {"namespace": ns}))
+    related = [e for e in events if e.get("object_name") in ("", pod_name) or str(e.get("object_name", "")).startswith(workload)]
+    warnings = [f"{e.get('reason')}: {e.get('message')}" for e in related if e.get("type") == "Warning"][-5:]
+    logs = await _invoke_tool_safe(k8s_tools, "cluster_get_pod_logs", {"namespace": ns, "pod_name": pod_name, "tail_lines": 30})
+    logs = logs if isinstance(logs, str) else str(logs)
+    deployments = _as_list(await _invoke_tool_safe(k8s_tools, "cluster_list_deployments", {"namespace": ns}))
+    dep = next((d for d in deployments if d.get("name") == workload), {})
+
+    if reason == "OOMKilled":
+        limit = dep.get("memory_limit_mib")
+        cause = f"container was OOMKilled at its {limit}Mi memory limit" if limit else "container was OOMKilled"
+        action = "raise the memory limit"
+    elif reason in {"ImagePullBackOff", "ErrImagePull"}:
+        cause = "the image cannot be pulled (wrong tag, missing image or registry access)"
+        action = "roll back to the last working image or fix the image reference"
+    elif reason == "CrashLoopBackOff":
+        cause = "container keeps crashing on startup: " + classify_logs(logs)[1]
+        action = "roll back to the last working revision or fix the configuration"
+    elif reason == "Unschedulable":
+        cause = "pod cannot be scheduled: " + (next((w for w in warnings if "FailedScheduling" in w), "no node satisfies its requests"))
+        action = "lower the resource requests so the pod fits a node"
+    else:
+        cause = f"{reason}"
+        action = "investigate manually"
+
+    return (
+        "[DevOps Analysis]\n"
+        f"Root cause: {ns}/{workload} (pod {pod_name}) {reason}: {cause}.\n"
+        f"Suggested action: {action}.\n"
+        f"Events: {warnings or 'none'}\n"
+        f"Log tail: {logs.strip()[-600:] or '(empty)'}"
+    )
+
+
+async def offline_finops_analysis(opencost_tools: list, incident: dict | None) -> str:
+    if incident:
+        wl = await _invoke_tool_safe(
+            opencost_tools,
+            "cost_workload_monthly_cost",
+            {"namespace": incident["namespace"], "workload": incident["workload"]},
+        )
+        subject = f"{incident['namespace']}/{incident['workload']}"
+    else:
+        wl = await _invoke_tool_safe(opencost_tools, "cost_idle_waste", {"namespace": "all"})
+        subject = "cluster idle waste"
+    idle = await _invoke_tool_safe(opencost_tools, "cost_idle_waste", {"namespace": (incident or {}).get("namespace", "all")})
+    hourly = _num(wl, "hourly_cost_usd") or _num(wl, "idle_hourly_waste_usd")
+    monthly = _num(wl, "monthly_cost_usd") or _num(wl, "idle_monthly_waste_usd")
+    return (
+        "[FinOps Analysis]\n"
+        f"Cost impact: {subject} hourly ${hourly:.4f}/hr (monthly ${monthly:.2f}/mo); "
+        f"namespace idle waste ${_num(idle, 'idle_hourly_waste_usd'):.4f}/hr (${_num(idle, 'idle_monthly_waste_usd'):.2f}/mo)."
+    )
 
 
 def build_havcon_graph(
@@ -73,22 +165,7 @@ def build_havcon_graph(
 
     async def run_devops(state: AgentState):
         if offline_mode:
-            pods = _invoke_tool_safe(k8s_tools, "cluster_list_pods", {"namespace": "all"})
-            events = _invoke_tool_safe(k8s_tools, "cluster_list_namespace_events", {"namespace": "payments-staging"})
-            logs = _invoke_tool_safe(
-                k8s_tools,
-                "cluster_get_pod_logs",
-                {"namespace": "payments-staging", "pod_name": "ledger-worker-99b", "tail_lines": 50},
-            )
-            deployments = _invoke_tool_safe(k8s_tools, "cluster_list_deployments", {"namespace": "staging"})
-            msg = (
-                "[DevOps Analysis]\n"
-                f"Pods: {pods}\n"
-                f"Events: {events}\n"
-                f"Logs: {logs}\n"
-                f"Deployments: {deployments}"
-            )
-            return {"messages": [AIMessage(content=msg)]}
+            return {"messages": [AIMessage(content=await offline_devops_analysis(k8s_tools, state.get("incident")))]}
 
         result = await devops_agent.ainvoke({"messages": state["messages"]})
         last_msg = result["messages"][-1]
@@ -96,22 +173,7 @@ def build_havcon_graph(
 
     async def run_finops(state: AgentState):
         if offline_mode:
-            checkout = _invoke_tool_safe(
-                opencost_tools,
-                "cost_workload_monthly_cost",
-                {"namespace": "staging", "workload": "checkout-api"},
-            )
-            idle = _invoke_tool_safe(opencost_tools, "cost_idle_waste", {"namespace": "all"})
-            node = _invoke_tool_safe(opencost_tools, "cost_node_hourly_cost", {"node_name": "node-a"})
-
-            msg = (
-                "[FinOps Analysis]\n"
-                f"checkout-api cost: ${checkout['hourly_cost_usd']:.4f}/hr (${checkout['monthly_cost_usd']:.2f}/mo); "
-                f"idle checkout waste: ${checkout['idle_hourly_waste_usd']:.4f}/hr (${checkout['idle_monthly_waste_usd']:.2f}/mo).\n"
-                f"cluster idle waste: ${idle['idle_hourly_waste_usd']:.4f}/hr (${idle['idle_monthly_waste_usd']:.2f}/mo).\n"
-                f"node-a cost impact: ${node['hourly_cost_usd']:.4f}/hr (${node['monthly_cost_usd']:.2f}/mo)."
-            )
-            return {"messages": [AIMessage(content=msg)]}
+            return {"messages": [AIMessage(content=await offline_finops_analysis(opencost_tools, state.get("incident")))]}
 
         result = await finops_agent.ainvoke({"messages": state["messages"]})
         last_msg = result["messages"][-1]

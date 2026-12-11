@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -35,24 +36,25 @@ class KubernetesClusterProvider(ClusterProvider):
     def list_pods(self, namespace: str | None = None) -> list[PodRecord]:
         response = self.core.list_pod_for_all_namespaces(watch=False) if namespace in (None, "all") else self.core.list_namespaced_pod(namespace=namespace, watch=False)
         pods: list[PodRecord] = []
+        now = datetime.now(timezone.utc)
         for p in response.items:
-            statuses = []
-            for s in p.status.container_statuses or []:
-                reason = "Running"
-                if s.state and s.state.waiting and s.state.waiting.reason:
-                    reason = s.state.waiting.reason
-                elif s.last_state and s.last_state.terminated and s.last_state.terminated.reason:
-                    reason = s.last_state.terminated.reason
-                statuses.append(ContainerStatusRecord(name=s.name, restart_count=s.restart_count or 0, reason=reason))
-            workload = p.metadata.labels.get("app") if p.metadata.labels else p.metadata.name
+            statuses = [_container_status(s) for s in (p.status.container_statuses or [])]
+            reason = p.status.reason or ""
+            if not reason and p.status.phase == "Pending":
+                for cond in p.status.conditions or []:
+                    if cond.type == "PodScheduled" and cond.status == "False" and cond.reason == "Unschedulable":
+                        reason = "Unschedulable"
+            created = p.metadata.creation_timestamp
+            age = int((now - created).total_seconds()) if created else 0
             pods.append(
                 PodRecord(
                     namespace=p.metadata.namespace,
                     pod_name=p.metadata.name,
-                    workload=workload,
+                    workload=_workload_name(p),
                     phase=p.status.phase,
-                    reason=(p.status.reason or ""),
+                    reason=reason,
                     container_statuses=statuses,
+                    age_seconds=age,
                 )
             )
         return pods
@@ -63,7 +65,13 @@ class KubernetesClusterProvider(ClusterProvider):
     def list_namespace_events(self, namespace: str) -> list[NamespaceEventRecord]:
         events = self.core.list_namespaced_event(namespace=namespace).items
         return [
-            NamespaceEventRecord(namespace=namespace, type=e.type or "", reason=e.reason or "", message=e.message or "")
+            NamespaceEventRecord(
+                namespace=namespace,
+                type=e.type or "",
+                reason=e.reason or "",
+                message=e.message or "",
+                object_name=(e.involved_object.name if e.involved_object else "") or "",
+            )
             for e in events
         ]
 
@@ -128,6 +136,94 @@ class KubernetesClusterProvider(ClusterProvider):
                 )
             )
         return out
+
+    def get_deployment_containers(self, namespace: str, name: str) -> list[dict] | None:
+        try:
+            d = self.apps.read_namespaced_deployment(name=name, namespace=namespace)
+        except k8s_client.ApiException as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return _containers_as_dicts(d.spec.template.spec.containers)
+
+    def list_revisions(self, namespace: str, name: str) -> list[dict]:
+        d = self.apps.read_namespaced_deployment(name=name, namespace=namespace)
+        selector = ",".join(f"{k}={v}" for k, v in (d.spec.selector.match_labels or {}).items())
+        revisions: list[dict] = []
+        for rs in self.apps.list_namespaced_replica_set(namespace=namespace, label_selector=selector).items:
+            if not any(o.kind == "Deployment" and o.name == name for o in rs.metadata.owner_references or []):
+                continue
+            rev = int((rs.metadata.annotations or {}).get("deployment.kubernetes.io/revision", "0"))
+            revisions.append({"revision": rev, "containers": _containers_as_dicts(rs.spec.template.spec.containers)})
+        return sorted(revisions, key=lambda r: r["revision"], reverse=True)
+
+    def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
+        from src.remediation import apply_container_changes
+
+        d = self.apps.read_namespaced_deployment(name=name, namespace=namespace)
+        containers = _containers_as_dicts(d.spec.template.spec.containers)
+        for idx, c in enumerate(containers):
+            if c["name"] == container:
+                new = apply_container_changes(c, changes)
+                ops = [{"op": "replace", "path": f"/spec/template/spec/containers/{idx}", "value": new}]
+                self.apps.patch_namespaced_deployment(name=name, namespace=namespace, body=ops)
+                return
+        raise ValueError(f"container {container} not found in {namespace}/{name}")
+
+
+def _containers_as_dicts(containers) -> list[dict]:
+    api = k8s_client.ApiClient()
+    return [api.sanitize_for_serialization(c) for c in containers or []]
+
+
+def _container_status(s) -> ContainerStatusRecord:
+    """Summarise a container's *current* failure mode.
+
+    ``last_state.terminated`` is only consulted while the container is actually
+    stuck restarting (waiting in CrashLoopBackOff) or has just terminated. A
+    container that is Running again is reported as Running, so pods that
+    recovered long ago are not re-flagged forever.
+    """
+    state = s.state
+    last_terminated = ""
+    if s.last_state and s.last_state.terminated and s.last_state.terminated.reason:
+        last_terminated = s.last_state.terminated.reason
+
+    reason = "Running"
+    message = ""
+    if state and state.waiting and state.waiting.reason:
+        reason = state.waiting.reason
+        message = state.waiting.message or ""
+        if reason == "CrashLoopBackOff" and last_terminated == "OOMKilled":
+            # Root cause is the OOM kill; the back-off is only a symptom.
+            reason = "OOMKilled"
+    elif state and state.terminated and state.terminated.reason:
+        reason = state.terminated.reason
+        message = state.terminated.message or ""
+    return ContainerStatusRecord(
+        name=s.name,
+        restart_count=s.restart_count or 0,
+        reason=reason,
+        last_terminated_reason=last_terminated,
+        ready=bool(s.ready),
+        message=message,
+    )
+
+
+def _workload_name(pod) -> str:
+    """Stable workload name: owner chain first, pod name only as a last resort."""
+    meta = pod.metadata
+    for owner in meta.owner_references or []:
+        if owner.kind == "ReplicaSet":
+            # Deployment-owned ReplicaSet is "<deployment>-<pod-template-hash>".
+            return owner.name.rsplit("-", 1)[0] if "-" in owner.name else owner.name
+        if owner.kind in {"StatefulSet", "DaemonSet", "Job", "CronJob"}:
+            return owner.name
+    labels = meta.labels or {}
+    for key in ("app.kubernetes.io/name", "app"):
+        if labels.get(key):
+            return labels[key]
+    return meta.name
 
 
 class OpenCostProvider(CostProvider):

@@ -5,7 +5,7 @@ import hmac
 import json
 import logging
 import time
-from threading import Lock
+from contextlib import asynccontextmanager
 from typing import Any, Callable
 
 from urllib.parse import parse_qs
@@ -13,18 +13,22 @@ from urllib.parse import parse_qs
 from fastapi import FastAPI, HTTPException, Request
 from slack_sdk import WebClient
 
+from src import policy
 from src.agents.supervisor import build_havcon_graph
 from src.api.github_pr import create_gitops_remediation_pr
 from src.config import settings
-from src.db import log_audit_event, read_and_archive_proposal
+from src.db import archive_proposal, claim_proposal, log_audit_event, release_proposal
 from src.mcp_client import load_cluster_tools
+from src.store import get_store
 
-app = FastAPI(title="Havcon Human-in-the-Loop Gateway")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    policy.announce_mode(get_store())
+    yield
+
+
+app = FastAPI(title="Havcon Human-in-the-Loop Gateway", lifespan=_lifespan)
 logger = logging.getLogger(__name__)
-
-_processed_action_ids: set[int] = set()
-_action_lock = Lock()
-
 
 @app.get("/healthz")
 def healthz():
@@ -96,21 +100,25 @@ def process_slack_action_payload(
 
     action = actions[0]
     action_id = action.get("action_id")
-    msg_id = int(action.get("value"))
+    try:
+        msg_id = int(action.get("value"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Action is missing a numeric proposal id") from exc
 
-    with _action_lock:
-        already_processed = msg_id in _processed_action_ids
-        if not already_processed and action_id == "approve_remediation":
-            _processed_action_ids.add(msg_id)
-
-    if already_processed and action_id == "approve_remediation":
+    allowed = {u.strip() for u in settings.slack_approver_ids.split(",") if u.strip()}
+    if allowed and user_id not in allowed:
         return {
             "response_type": "ephemeral",
             "replace_original": False,
-            "text": f"Proposal #{msg_id} was already approved. Duplicate click ignored.",
+            "text": f"<@{user_id}> is not allowed to act on proposals.",
         }
 
-    proposal = read_and_archive_proposal(msg_id)
+    if action_id not in {"approve_remediation", "reject_remediation"}:
+        raise HTTPException(status_code=400, detail=f"Unsupported action_id: {action_id}")
+
+    # claim_proposal hides the proposal from concurrent clicks (also across pods);
+    # it is archived only after the PR exists, so a GitHub failure loses nothing.
+    proposal = claim_proposal(msg_id)
     if not proposal:
         return {
             "response_type": "ephemeral",
@@ -121,6 +129,7 @@ def process_slack_action_payload(
     thread_id = proposal["thread_id"]
 
     if action_id == "reject_remediation":
+        archive_proposal(msg_id)
         log_audit_event(
             thread_id=thread_id,
             actor=f"user:{user_id}",
@@ -133,27 +142,36 @@ def process_slack_action_payload(
             "text": f"Remediation proposal #{msg_id} rejected by <@{user_id}>. No PR created.",
         }
 
-    if action_id == "approve_remediation":
-        log_audit_event(
-            thread_id=thread_id,
-            actor=f"user:{user_id}",
-            action_type="approved",
-            payload={"pgmq_msg_id": msg_id},
-        )
+    log_audit_event(
+        thread_id=thread_id,
+        actor=f"user:{user_id}",
+        action_type="approved",
+        payload={"pgmq_msg_id": msg_id},
+    )
+    try:
         pr_url = pr_creator(proposal=proposal, approved_by=f"slack:{user_id}")
-        log_audit_event(
-            thread_id=thread_id,
-            actor="system",
-            action_type="pr_opened",
-            payload={"pgmq_msg_id": msg_id, "pr_url": pr_url},
-        )
+    except Exception as exc:
+        release_proposal(msg_id)
+        logger.exception("PR creation failed for proposal #%s", msg_id)
+        log_audit_event(thread_id=thread_id, actor="system", action_type="pr_failed", payload={"pgmq_msg_id": msg_id, "error": str(exc)})
         return {
-            "response_type": "in_channel",
-            "replace_original": True,
-            "text": f"Approved by <@{user_id}>! GitOps Pull Request created: {pr_url}",
+            "response_type": "ephemeral",
+            "replace_original": False,
+            "text": f"Could not open the PR for proposal #{msg_id}: {exc}. The proposal is still pending; click Approve to retry.",
         }
 
-    raise HTTPException(status_code=400, detail=f"Unsupported action_id: {action_id}")
+    archive_proposal(msg_id)
+    log_audit_event(
+        thread_id=thread_id,
+        actor="system",
+        action_type="pr_opened",
+        payload={"pgmq_msg_id": msg_id, "pr_url": pr_url},
+    )
+    return {
+        "response_type": "in_channel",
+        "replace_original": True,
+        "text": f"Approved by <@{user_id}>! GitOps Pull Request created: {pr_url}",
+    }
 
 
 @app.post("/slack/events")
@@ -171,7 +189,13 @@ async def slack_events(request: Request):
         return {"challenge": data.get("challenge", "")}
 
     if data.get("type") == "event_callback":
+        # Slack retries slow deliveries and echoes the bot's own messages back as
+        # events: acknowledge both without running the graph (avoids reply loops).
+        if request.headers.get("X-Slack-Retry-Num"):
+            return {"ok": True, "ignored": "retry"}
         event = data.get("event", {})
+        if event.get("bot_id") or event.get("subtype"):
+            return {"ok": True, "ignored": "bot or subtype"}
         event_type = event.get("type")
         text = event.get("text", "")
         channel = event.get("channel")

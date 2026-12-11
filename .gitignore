@@ -5,3 +5,4 @@ __pycache__/
 .pg_test_password
 build/
 dist/
+*.egg-info/

@@ -18,6 +18,18 @@ class ClusterProvider(Protocol):
 
     def list_nodes(self) -> list[NodeRecord]: ...
 
+    def get_deployment_containers(self, namespace: str, name: str) -> list[dict] | None:
+        """Current container specs (plain dicts) of a Deployment, or None if absent."""
+        ...
+
+    def list_revisions(self, namespace: str, name: str) -> list[dict]:
+        """Rollout history newest first: [{"revision": int, "containers": [dict, ...]}]."""
+        ...
+
+    def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
+        """Write path used only by the explicit auto-heal policy."""
+        ...
+
 
 class CostProvider(Protocol):
     def namespace_allocation_spend(self, namespace: str) -> dict: ...

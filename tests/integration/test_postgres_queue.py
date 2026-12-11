@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
-from src.api.slack_webhook import _processed_action_ids, app
+from src.api.slack_webhook import app
 from src.config import settings
 from src.db import enqueue_remediation_proposal, log_audit_event, read_and_archive_proposal
 from src.store import PostgresStore, reset_store_for_tests
@@ -47,9 +47,7 @@ def _configure_postgres_store(pg_conn):
     settings.havcon_store = "postgres"
     settings.havcon_allow_unsigned = 1
     settings.slack_signing_secret = ""
-    _processed_action_ids.clear()
     yield
-    _processed_action_ids.clear()
     reset_store_for_tests(None)
 
 
@@ -70,18 +68,18 @@ def test_schema_bootstrap_has_tables_extensions_and_queue(pg_conn):
 
     with pg_conn.cursor() as cur:
         cur.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('audit_logs', 'incident_memory') ORDER BY table_name"
+            "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('audit_logs') ORDER BY table_name"
         )
         tables = [r[0] for r in cur.fetchall()]
 
-        cur.execute("SELECT extname FROM pg_extension WHERE extname IN ('vector', 'pgmq') ORDER BY extname")
+        cur.execute("SELECT extname FROM pg_extension WHERE extname IN ('pgmq') ORDER BY extname")
         extensions = [r[0] for r in cur.fetchall()]
 
         cur.execute("SELECT queue_name FROM pgmq.list_queues() WHERE queue_name='remediation_approvals'")
         queue_row = cur.fetchone()
 
-    assert tables == ["audit_logs", "incident_memory"]
-    assert extensions == ["pgmq", "vector"]
+    assert tables == ["audit_logs"]
+    assert extensions == ["pgmq"]
     assert queue_row and queue_row[0] == "remediation_approvals"
 
 
@@ -228,7 +226,7 @@ def test_idempotent_double_approval_opens_pr_once(pg_conn):
 
     assert resp_1.status_code == 200
     assert resp_2.status_code == 200
-    assert "Duplicate click ignored" in resp_2.json()["text"]
+    assert "already processed" in resp_2.json()["text"]
     assert mock_pr.call_count == 1
 
     with pg_conn.cursor() as cur:
@@ -241,3 +239,24 @@ def test_idempotent_double_approval_opens_pr_once(pg_conn):
     assert actions.count("pr_opened") == 1
 
     _cleanup_audit_rows(pg_conn, [thread_id])
+
+
+def test_claim_release_archive_and_recent_audit_against_postgres(pg_conn):
+    _bootstrap_schema(pg_conn)
+    store = PostgresStore(_test_db_url())
+
+    msg_id = store.enqueue_remediation_proposal({"thread_id": "int-claim", "kind": "x"})
+    assert store.claim_proposal(msg_id) == {"thread_id": "int-claim", "kind": "x"}
+    assert store.claim_proposal(msg_id) is None  # hidden while claimed
+    store.release_proposal(msg_id)
+    assert store.claim_proposal(msg_id) is not None  # visible again after release
+    store.archive_proposal(msg_id)
+    store.release_proposal(msg_id)
+    assert store.claim_proposal(msg_id) is None  # archived for good
+
+    ns = f"ns-{uuid.uuid4().hex[:6]}"
+    store.log_audit_event("int-recent", "supervisor", "proposal_created", {"namespace": ns, "deployment_name": "w", "reason": "OOMKilled"})
+    assert store.count_recent_audit("proposal_created", ns, "w", 60, "OOMKilled") == 1
+    assert store.count_recent_audit("proposal_created", ns, "w", 60, "CrashLoopBackOff") == 0
+    assert store.count_recent_audit("proposal_created", ns, "other", 60) == 0
+    _cleanup_audit_rows(pg_conn, ["int-recent"])

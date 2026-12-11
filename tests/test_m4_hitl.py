@@ -41,7 +41,8 @@ def test_m4_slack_approve_button_creates_pr_and_logs_audit():
     )
 
     with (
-        patch("src.api.slack_webhook.read_and_archive_proposal", return_value=sample_proposal),
+        patch("src.api.slack_webhook.claim_proposal", return_value=sample_proposal),
+        patch("src.api.slack_webhook.archive_proposal") as mock_archive,
         patch(
             "src.api.slack_webhook.create_gitops_remediation_pr",
             return_value="https://github.com/org/k8s-gitops/pull/101",
@@ -54,6 +55,7 @@ def test_m4_slack_approve_button_creates_pr_and_logs_audit():
     body = response.json()
     assert "https://github.com/org/k8s-gitops/pull/101" in body["text"]
     mock_pr.assert_called_once()
+    mock_archive.assert_called_once_with(42)
     assert mock_audit.call_count == 2
 
 

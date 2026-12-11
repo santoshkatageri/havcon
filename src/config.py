@@ -33,6 +33,27 @@ class Settings(BaseSettings):
     )
 
     watcher_cooldown_seconds: int = 900
+    # Comma-separated. Empty = watch every namespace except the protected ones.
+    havcon_watch_namespaces: str = ""
+
+    # --- Approval policy -------------------------------------------------
+    # HAVCON_PROD=1 marks production: fixes need a human approval. Anything else,
+    # INCLUDING THE FLAG BEING UNSET, auto-applies fixes. See src/policy.py.
+    havcon_prod: int = Field(default=0, validation_alias=AliasChoices("HAVCON_PROD"))
+    havcon_protected_namespaces: str = "kube-system,kube-public,kube-node-lease,argocd,havcon,local-path-storage"
+    havcon_autoheal_max_per_hour: int = 1  # blast-radius limit per workload
+
+    # --- Remediation planning ---------------------------------------------
+    havcon_max_memory_limit_mib: int = 4096
+    havcon_memory_usd_per_gib_month: float = 3.0
+
+    # Dry-run: log the Slack message / PR diff instead of sending. Also implied
+    # when the corresponding credentials are absent.
+    havcon_dry_run: int = 0
+    # Directory holding a checkout of the GitOps repo, used by the dry-run PR renderer.
+    havcon_gitops_local_dir: str = ""
+    github_manifest_path: str = "{namespace}/{workload}.yaml"
+    slack_approver_ids: str = ""  # comma-separated Slack user ids allowed to approve; empty = anyone
 
     slack_bot_token: str = ""
     slack_signing_secret: str = ""

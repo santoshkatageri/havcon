@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage
 
+from src.db import log_audit_event
 from src.workflows.crash_triage import handle_pod_crash_event
 from src.workflows.watcher import CrashWatcher
 
@@ -46,6 +47,8 @@ def test_m3_watcher_deduplicates_by_namespace_workload_reason_within_cooldown():
     watcher = CrashWatcher(cooldown_seconds=3600)
     incidents = watcher.scan_once()
     first_batch = watcher.filter_new_incidents(incidents)
+    for i in first_batch:  # a proposal for each incident is what the store remembers
+        log_audit_event("t", "supervisor", "proposal_created", {"namespace": i.namespace, "deployment_name": i.workload, "reason": i.reason})
     second_batch = watcher.filter_new_incidents(incidents)
 
     assert len(first_batch) >= 1

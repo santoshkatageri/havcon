@@ -1,62 +1,72 @@
-from pathlib import PurePosixPath
+from pathlib import Path
 from typing import Any
 
-from github import Github
+from github import Github, GithubException
 
 from src.config import settings
+from src.remediation import manifest_path, merge_changes_into_manifest, unified_diff
+
+
+def _patched_manifest(proposal: dict[str, Any], current: str) -> str:
+    rem = proposal["remediation"]
+    return merge_changes_into_manifest(current, proposal["deployment_name"], rem["container"], rem["changes"])
+
+
+def _dry_run_pr(proposal: dict[str, Any], path: str) -> str:
+    """No GitHub credentials: render the would-be PR diff from a local GitOps checkout."""
+    root = Path(settings.havcon_gitops_local_dir)
+    if not settings.havcon_gitops_local_dir or not (root / path).is_file():
+        raise ValueError(f"Dry-run PR needs HAVCON_GITOPS_LOCAL_DIR containing {path}")
+    before = (root / path).read_text()
+    after = _patched_manifest(proposal, before)
+    proposed = root / f"{path}.proposed"
+    proposed.write_text(after)
+    print(f"DRY-RUN GitOps PR for {path}:\n{unified_diff(before, after, path)}")
+    return f"dry-run://{proposed}"
 
 
 def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> str:
-    if not settings.github_token or not settings.github_repo:
-        raise ValueError("GITHUB_TOKEN and GITHUB_REPO must be configured to open a PR.")
+    rem = proposal.get("remediation") or {}
+    if not rem.get("changes"):
+        raise ValueError("Proposal has no automatic change to commit.")
 
-    gh = Github(settings.github_token)
-    repo = gh.get_repo(settings.github_repo)
-    base_ref = repo.get_git_ref(f"heads/{settings.github_base_branch}")
+    # Validate the target path before anything is created in the repo.
+    path = manifest_path(proposal["namespace"], proposal["deployment_name"])
 
-    branch_name = f"havcon/rightsize-{proposal['namespace']}-{proposal['deployment_name']}-{proposal['thread_id']}"
-    repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=base_ref.object.sha)
+    if settings.havcon_dry_run or not (settings.github_token and settings.github_repo):
+        return _dry_run_pr(proposal, path)
 
-    file_path = proposal["file_path"].lstrip("/")
-    if settings.github_env_dir:
-        prefix = settings.github_env_dir.strip("/")
-        file_path = str(PurePosixPath(prefix) / file_path)
-
-    # Block path traversal / absolute paths before writing to the GitOps repo.
-    if file_path.startswith("/") or ".." in PurePosixPath(file_path).parts:
-        raise ValueError(f"Unsafe file_path for GitHub PR: {file_path}")
-    patch_note = (
-        f"# Havcon Proposed Patch (Approved by {approved_by})\n"
-        f"{proposal['proposed_yaml_patch']}\n"
-    )
-
+    repo = Github(settings.github_token).get_repo(settings.github_repo)
     try:
-        contents = repo.get_contents(file_path, ref=settings.github_base_branch)
-        updated_content = contents.decoded_content.decode("utf-8") + "\n" + patch_note
-        repo.update_file(
-            path=file_path,
-            message=f"chore(finops): rightsize {proposal['namespace']}/{proposal['deployment_name']}",
-            content=updated_content,
-            sha=contents.sha,
-            branch=branch_name,
-        )
-    except Exception:
-        repo.create_file(
-            path=file_path,
-            message=f"chore(finops): rightsize {proposal['namespace']}/{proposal['deployment_name']}",
-            content=patch_note,
-            branch=branch_name,
-        )
+        contents = repo.get_contents(path, ref=settings.github_base_branch)
+    except GithubException as exc:
+        if exc.status == 404:
+            raise ValueError(f"No manifest at {path} in {settings.github_repo}; cannot patch it.") from exc
+        raise
+    updated = _patched_manifest(proposal, contents.decoded_content.decode("utf-8"))
 
+    base_ref = repo.get_git_ref(f"heads/{settings.github_base_branch}")
+    branch = f"havcon/fix-{proposal['namespace']}-{proposal['deployment_name']}-{proposal['thread_id']}"
+    repo.create_git_ref(ref=f"refs/heads/{branch}", sha=base_ref.object.sha)
+    title = f"{proposal['namespace']}/{proposal['deployment_name']}"
+    repo.update_file(
+        path=path,
+        message=f"fix(havcon): {proposal.get('reason', 'remediate')} {title}",
+        content=updated,
+        sha=contents.sha,
+        branch=branch,
+    )
+    savings = proposal["estimated_monthly_savings"]
     pr = repo.create_pull(
-        title=f"[Havcon] Rightsize {proposal['namespace']}/{proposal['deployment_name']} (Save ${proposal['estimated_monthly_savings']:.2f}/mo)",
+        title=f"[HavCon] {rem['summary']} ({title})",
         body=(
-            f"### Automated DevOps + FinOps Remediation\n"
+            "### Automated DevOps + FinOps Remediation\n"
             f"- **Approved By:** `{approved_by}`\n"
-            f"- **Estimated Monthly Savings:** `${proposal['estimated_monthly_savings']:.2f}/mo`\n\n"
+            f"- **Incident:** `{proposal.get('reason', '')}`\n"
+            f"- **Monthly cost impact:** `{'-' if savings >= 0 else '+'}${abs(savings):.2f}`\n\n"
             f"### Agent Analysis\n{proposal['analysis']}"
         ),
-        head=branch_name,
+        head=branch,
         base=settings.github_base_branch,
     )
     return pr.html_url

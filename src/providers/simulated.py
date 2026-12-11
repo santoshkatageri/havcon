@@ -141,6 +141,26 @@ class SimulatedClusterProvider(ClusterProvider):
     def list_nodes(self) -> list[NodeRecord]:
         return list(SIM_NODES)
 
+    def get_deployment_containers(self, namespace: str, name: str) -> list[dict] | None:
+        for d in SIM_DEPLOYMENTS:
+            if d.namespace == namespace and d.name == name:
+                return [
+                    {
+                        "name": name,
+                        "resources": {
+                            "requests": {"cpu": f"{d.cpu_request_millicores}m", "memory": f"{d.memory_request_mib}Mi"},
+                            "limits": {"cpu": f"{d.cpu_limit_millicores}m", "memory": f"{d.memory_limit_mib}Mi"},
+                        },
+                    }
+                ]
+        return None
+
+    def list_revisions(self, namespace: str, name: str) -> list[dict]:
+        return []
+
+    def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
+        raise NotImplementedError("The simulated cluster is read-only")
+
 
 class SimulatedCostProvider(CostProvider):
     def __init__(self, cluster: ClusterProvider | None = None):
