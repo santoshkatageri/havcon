@@ -101,8 +101,14 @@ async def offline_devops_analysis(k8s_tools: list, incident: dict | None) -> str
     elif reason == "Unschedulable":
         cause = "pod cannot be scheduled: " + (next((w for w in warnings if "FailedScheduling" in w), "no node satisfies its requests"))
         action = "lower the resource requests so the pod fits a node"
+    elif reason == "CreateContainerConfigError":
+        cause = "the container cannot be created: " + (warnings[-1] if warnings else "a referenced ConfigMap/Secret or key is missing")
+        action = "roll back to the last working revision or create the missing ConfigMap/Secret"
+    elif reason == "ReadinessProbeFailing":
+        cause = "the container runs but fails its readiness probe: " + (warnings[-1] if warnings else "no probe event recorded")
+        action = "investigate manually: no safe automatic change is known"
     else:
-        cause = f"{reason}"
+        cause = reason
         action = "investigate manually"
 
     return (

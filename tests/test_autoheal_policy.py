@@ -190,3 +190,36 @@ def test_mcp_transport_follows_the_url():
 
     assert _transport_for("http://k8s:8080/sse") == "sse"
     assert _transport_for("http://opencost:9003/mcp") == "streamable_http"
+
+
+def test_only_listed_approvers_can_act_on_a_proposal(monkeypatch):
+    from src.api.slack_webhook import process_slack_action_payload
+
+    monkeypatch.setattr(settings, "slack_approver_ids", "UGOOD")
+    msg_id = get_store().enqueue_remediation_proposal({"thread_id": "t"})
+    payload = {"user": {"id": "UEVIL"}, "actions": [{"action_id": "reject_remediation", "value": str(msg_id)}]}
+    assert "not allowed" in process_slack_action_payload(payload)["text"]
+    assert get_store().claim_proposal(msg_id) is not None  # untouched
+
+
+def test_failed_pr_keeps_the_proposal_pending_for_retry():
+    from src.api.slack_webhook import process_slack_action_payload
+
+    msg_id = get_store().enqueue_remediation_proposal({"thread_id": "t"})
+    payload = {"user": {"id": "U1"}, "actions": [{"action_id": "approve_remediation", "value": str(msg_id)}]}
+
+    def failing_pr(proposal, approved_by):
+        raise RuntimeError("github down")
+
+    assert "Could not open the PR" in process_slack_action_payload(payload, pr_creator=failing_pr)["text"]
+    assert "created: https://pr/1" in process_slack_action_payload(payload, pr_creator=lambda proposal, approved_by: "https://pr/1")["text"]
+
+
+def test_missing_action_value_is_a_400_not_a_crash():
+    from fastapi import HTTPException
+
+    from src.api.slack_webhook import process_slack_action_payload
+
+    with pytest.raises(HTTPException) as err:
+        process_slack_action_payload({"user": {"id": "U"}, "actions": [{"action_id": "approve_remediation"}]})
+    assert err.value.status_code == 400

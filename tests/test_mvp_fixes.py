@@ -299,3 +299,34 @@ async def test_offline_analysis_follows_the_incident_not_hardcoded_workloads():
     result = await graph.ainvoke({"messages": [HumanMessage(content="x")], "thread_id": "t", "iterations": 0, "incident": incident})
     assert "staging/checkout-api" in result["messages"][-1].content
     assert "ledger-worker" not in result["messages"][-1].content
+
+
+@pytest.mark.asyncio
+async def test_offline_diagnosis_quotes_the_pod_event_for_config_errors():
+    from langchain_core.tools import tool
+
+    from src.agents.supervisor import offline_devops_analysis
+
+    @tool
+    def cluster_list_pods(namespace: str) -> list:
+        """pods"""
+        return []
+
+    @tool
+    def cluster_list_namespace_events(namespace: str) -> list:
+        """events"""
+        return [{"type": "Warning", "reason": "Failed", "message": 'configmap "flags" not found', "object_name": "app-1"}]
+
+    @tool
+    def cluster_get_pod_logs(namespace: str, pod_name: str, tail_lines: int = 30) -> str:
+        """logs"""
+        return ""
+
+    @tool
+    def cluster_list_deployments(namespace: str) -> list:
+        """deployments"""
+        return []
+
+    tools = [cluster_list_pods, cluster_list_namespace_events, cluster_get_pod_logs, cluster_list_deployments]
+    incident = {"namespace": "chaos", "pod_name": "app-1", "workload": "app", "reason": "CreateContainerConfigError"}
+    assert 'configmap "flags" not found' in await offline_devops_analysis(tools, incident)
