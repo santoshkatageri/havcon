@@ -61,7 +61,10 @@ class CrashWatcher:
         return list(incidents.values())
 
     def filter_new_incidents(self, incidents: list[CrashIncident]) -> list[CrashIncident]:
-        """Drop incidents that already have a proposal inside the cooldown.
+        """Drop incidents whose workload already has a proposal inside the cooldown.
+
+        The key is namespace+workload, not the reason: a crash loop flips between
+        OOMKilled, CrashLoopBackOff and Error while it is one incident.
 
         The memory lives in the store (Postgres in-cluster), not in this process, so a
         CronJob that starts a fresh process every run does not re-propose.
@@ -69,7 +72,7 @@ class CrashWatcher:
         return [
             i
             for i in incidents
-            if count_recent_audit("proposal_created", i.namespace, i.workload, self.cooldown_seconds, i.reason) == 0
+            if count_recent_audit("proposal_created", i.namespace, i.workload, self.cooldown_seconds) == 0
         ]
 
 

@@ -23,6 +23,8 @@ configMapGenerator:
       - GITHUB_REPO=santoshkatageri/ship-boring-ops
       - GITHUB_ENV_DIR=envs/prod-dr
       - SLACK_ALERT_CHANNEL=#kn-prod-dr
+      # Production: fixes need a human approval. Without this flag HavCon auto-applies.
+      - HAVCON_PROD=1
       - WATCHER_COOLDOWN_SECONDS=900
 
 patches:

@@ -133,6 +133,19 @@ async def test_dedupe_survives_a_new_watcher_process(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_dedupe_ignores_a_flapping_reason_for_the_same_workload(monkeypatch):
+    monkeypatch.setattr(settings, "havcon_prod", 1)
+    cluster = FakeCluster()
+    await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(cluster))
+
+    class Flapped(_OneIncidentWatcher):
+        def scan_once(self):
+            return [CrashIncident("payments-staging", "ledger-worker-xyz", "ledger-worker", "CrashLoopBackOff", "ledger-worker")]
+
+    assert await run_watcher_once(graph=_graph_returning(), watcher=Flapped(cluster)) == []
+
+
+@pytest.mark.asyncio
 async def test_dedupe_expires_after_cooldown(monkeypatch):
     monkeypatch.setattr(settings, "havcon_prod", 1)
     monkeypatch.setattr(settings, "watcher_cooldown_seconds", 1)
@@ -171,6 +184,20 @@ def test_yaml_merge_updates_in_place_without_duplicate_keys():
     doc = YAML(typ="safe").load(out)
     res = doc["spec"]["template"]["spec"]["containers"][0]["resources"]
     assert res == {"requests": {"memory": "256Mi"}, "limits": {"memory": "1Gi"}}
+
+
+@pytest.mark.parametrize("indent_dash", [0, 2])
+def test_yaml_merge_keeps_list_indentation_so_the_diff_is_one_line(indent_dash):
+    from src.remediation import merge_changes_into_manifest
+
+    pad = " " * indent_dash
+    manifest = (
+        "kind: Deployment\nmetadata:\n  name: w\nspec:\n  template:\n    spec:\n      containers:\n"
+        f"      {pad}- name: c\n      {pad}  image: i\n      {pad}  resources:\n      {pad}    limits:\n      {pad}      memory: 128Mi\n"
+    )
+    out = merge_changes_into_manifest(manifest, "w", "c", {"resources": {"limits": {"memory": "256Mi"}}})
+    changed = [l for l in out.splitlines() if l not in manifest.splitlines()]
+    assert changed == [f"      {pad}      memory: 256Mi"]
 
 
 def test_github_pr_commits_merged_manifest_and_checks_path_before_branching(monkeypatch):

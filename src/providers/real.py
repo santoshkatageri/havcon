@@ -203,12 +203,15 @@ def _container_status(s) -> ContainerStatusRecord:
     if state and state.waiting and state.waiting.reason:
         reason = state.waiting.reason
         message = state.waiting.message or ""
-        if reason == "CrashLoopBackOff" and last_terminated == "OOMKilled":
-            # Root cause is the OOM kill; the back-off is only a symptom.
-            reason = "OOMKilled"
     elif state and state.terminated and state.terminated.reason:
         reason = state.terminated.reason
         message = state.terminated.message or ""
+        if reason == "Error" and (s.restart_count or 0) >= 2:
+            # Caught between restarts of a crash loop, before the kubelet shows CrashLoopBackOff.
+            reason = "CrashLoopBackOff"
+    if reason == "CrashLoopBackOff" and last_terminated == "OOMKilled":
+        # The OOM kill is the root cause; the back-off is only a symptom.
+        reason = "OOMKilled"
     return ContainerStatusRecord(
         name=s.name,
         restart_count=s.restart_count or 0,

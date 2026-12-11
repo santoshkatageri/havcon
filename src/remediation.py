@@ -138,7 +138,7 @@ def _plan_unschedulable(incident, cluster, target: dict, name: str) -> Remediati
     if "Insufficient memory" in text and nodes:
         cap = max(n.allocatable_memory_mib for n in nodes)
         want = parse_mem_mib(requests.get("memory"))
-        new = min(want, max(64, cap // 4))
+        new = min(want, max(64, cap // 4 // 64 * 64))
         if new < want:
             changes.setdefault("resources", {}).setdefault("requests", {})["memory"] = fmt_mem(new)
             notes.append(f"memory request {fmt_mem(want)} -> {fmt_mem(new)}")
@@ -222,12 +222,26 @@ def _to_plain(node):
     return node
 
 
-def merge_changes_into_manifest(text: str, workload: str, container: str, changes: dict) -> str:
-    """Round-trip edit of a (multi-document) manifest: comments/ordering survive and
-    no key is ever duplicated."""
+def _round_trip_yaml(text: str) -> YAML:
+    """A round-trip YAML that re-emits the file's own list indentation, so a PR diff
+    shows only the lines that changed."""
     y = YAML()
     y.preserve_quotes = True
     y.width = 4096
+    lines = text.splitlines()
+    for prev, cur in zip(lines, lines[1:]):
+        dash = re.match(r"^(\s*)-\s", cur)
+        if dash and prev.rstrip().endswith(":") and not prev.lstrip().startswith("-"):
+            offset = len(dash.group(1)) - (len(prev) - len(prev.lstrip()))
+            y.indent(mapping=2, sequence=offset + 2, offset=offset)
+            break
+    return y
+
+
+def merge_changes_into_manifest(text: str, workload: str, container: str, changes: dict) -> str:
+    """Round-trip edit of a (multi-document) manifest: comments/ordering survive and
+    no key is ever duplicated."""
+    y = _round_trip_yaml(text)
     docs = list(y.load_all(text))
     matched = False
     for doc in docs:

@@ -157,6 +157,14 @@ def test_crashloop_caused_by_oom_is_reported_as_oom():
     assert _container_status(_cs(waiting="CrashLoopBackOff", last_terminated="OOMKilled")).reason == "OOMKilled"
 
 
+def test_error_exit_between_restarts_counts_as_crashloop():
+    assert _container_status(_cs(terminated="Error")).reason == "CrashLoopBackOff"  # restart_count=3 in _cs
+
+
+def test_error_exit_after_an_oom_kill_is_still_reported_as_oom():
+    assert _container_status(_cs(terminated="Error", last_terminated="OOMKilled")).reason == "OOMKilled"
+
+
 def test_recovered_pod_with_old_oom_is_not_flagged():
     assert _container_status(_cs(running=True, last_terminated="OOMKilled")).reason == "Running"
 

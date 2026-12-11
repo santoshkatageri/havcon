@@ -18,12 +18,18 @@ OVERLAYS = MANIFESTS / "overlays"
 
 ENVIRONMENTS = ["prod", "staging", "prod-dr", "dev"]
 
-KUSTOMIZE = shutil.which("kustomize") or "/home/ubuntu/.tmp/kustomize"
+# `kubectl kustomize` renders the same overlays, so CI only needs kubectl.
+if shutil.which("kustomize"):
+    KUSTOMIZE_CMD = ["kustomize", "build"]
+elif shutil.which("kubectl"):
+    KUSTOMIZE_CMD = ["kubectl", "kustomize"]
+else:
+    KUSTOMIZE_CMD = None
 
 
 def _render(env: str) -> list[dict]:
     result = subprocess.run(
-        [KUSTOMIZE, "build", str(OVERLAYS / env)],
+        [*KUSTOMIZE_CMD, str(OVERLAYS / env)],
         capture_output=True,
         text=True,
         check=True,
@@ -33,7 +39,7 @@ def _render(env: str) -> list[dict]:
 
 def _needs_kustomize():
     return pytest.mark.skipif(
-        not Path(KUSTOMIZE).exists(), reason="kustomize binary not available"
+        KUSTOMIZE_CMD is None, reason="neither kustomize nor kubectl is available"
     )
 
 
@@ -128,3 +134,10 @@ def test_environments_share_one_gitops_repo_but_use_distinct_folders():
     assert repos == {"santoshkatageri/ship-boring-ops"}
     assert len(env_dirs) == len(ENVIRONMENTS), f"environment folders are not unique: {env_dirs}"
     assert all(d.startswith("envs/") for d in env_dirs)
+
+
+@_needs_kustomize()
+@pytest.mark.parametrize("env,prod", [("prod", "1"), ("prod-dr", "1"), ("staging", None), ("dev", None)])
+def test_only_production_overlays_require_approval(env: str, prod: str | None):
+    config = next(d for d in _render(env) if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("havcon-config"))
+    assert config["data"].get("HAVCON_PROD") == prod

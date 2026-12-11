@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from src.agents.devops_agent import create_devops_specialist
 from src.agents.finops_agent import create_finops_specialist
+from src.config import settings
 from src.diagnosis import classify_logs, pick_reason
 from src.llm import get_chat_model
 from src.state import AgentState
@@ -129,7 +130,8 @@ async def offline_finops_analysis(opencost_tools: list, incident: dict | None) -
     monthly = _num(wl, "monthly_cost_usd") or _num(wl, "idle_monthly_waste_usd")
     return (
         "[FinOps Analysis]\n"
-        f"Cost impact: {subject} hourly ${hourly:.4f}/hr (monthly ${monthly:.2f}/mo); "
+        + ("(pricing is simulated: HAVCON_COST=simulated)\n" if settings.havcon_cost.strip().lower() != "opencost" else "")
+        + f"Cost impact: {subject} hourly ${hourly:.4f}/hr (monthly ${monthly:.2f}/mo); "
         f"namespace idle waste ${_num(idle, 'idle_hourly_waste_usd'):.4f}/hr (${_num(idle, 'idle_monthly_waste_usd'):.2f}/mo)."
     )
 
