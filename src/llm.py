@@ -101,4 +101,17 @@ def get_chat_model() -> BaseChatModel:
             ProviderProfile(model=settings.llm_model, base_url=settings.llm_base_url),
             settings.llm_api_key.strip(),
         )
+    missing = [
+        n
+        for n, v in (
+            ("LLM_API_KEY", settings.llm_api_key.strip()),
+            ("LLM_BASE_URL", settings.llm_base_url.strip()),
+            ("LLM_MODEL", settings.llm_model.strip()),
+        )
+        if not v
+    ]
+    logger.warning(
+        "LLM not configured (set LLM_PROVIDER, or the legacy %s): using the offline deterministic model.",
+        ", ".join(missing),
+    )
     return OfflineDeterministicChatModel()

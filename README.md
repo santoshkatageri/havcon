@@ -71,7 +71,7 @@ the differences. Nothing is duplicated between environments.
 | `prod` | AWS account 1 | `havcon` | every 5 min |
 | `staging` | AWS account 2 | `havcon` | every 10 min |
 | `prod-dr` | GCP account | `havcon` | every 5 min |
-| `dev` | KubeKloud dev | `havcon` | every 30 min |
+| `dev` | dev cluster | `havcon` | every 30 min |
 
 Render and apply:
 
@@ -194,6 +194,12 @@ branch in `_build` in `src/llm.py` returning a LangChain `BaseChatModel`, plus a
 | `GITHUB_REPO` | empty | `org/repo` for GitOps PR |
 | `GITHUB_BASE_BRANCH` | `main` | Base branch for PR |
 
+## Bring your own LLM key
+
+HavCon ships with no LLM provider, endpoint or key. Set `LLM_API_KEY`, `LLM_BASE_URL` and
+`LLM_MODEL` to use any OpenAI-compatible endpoint. If any of the three is empty, HavCon runs on the
+deterministic offline model and logs a warning naming what is missing.
+
 ## Crash watcher CLI
 
 Run one poll pass:
@@ -210,3 +216,7 @@ It prints detected incident(s), queued proposal id(s), and Slack blocks.
 unset, applies fixes automatically (with an audit row, a per-workload rate limit and protected
 namespaces). See [docs/self-heal.md](docs/self-heal.md) and the
 [failure catalog](docs/failure-catalog.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

@@ -122,3 +122,15 @@ def test_legacy_key_alone_is_offline(monkeypatch):
     monkeypatch.setattr(settings, "llm_base_url", "")
     monkeypatch.setattr(settings, "llm_model", "")
     assert isinstance(get_chat_model(), OfflineDeterministicChatModel)
+
+
+@pytest.mark.parametrize("missing", ["llm_api_key", "llm_base_url", "llm_model"])
+def test_partial_config_falls_back_to_offline_and_warns(monkeypatch, caplog, missing):
+    monkeypatch.setattr(settings, "llm_api_key", "k")
+    monkeypatch.setattr(settings, "llm_base_url", "https://example.test/v1")
+    monkeypatch.setattr(settings, "llm_model", "some-model")
+    monkeypatch.setattr(settings, missing, "")
+    with caplog.at_level("WARNING", logger="src.llm"):
+        model = get_chat_model()
+    assert isinstance(model, OfflineDeterministicChatModel)
+    assert missing.upper() in caplog.text

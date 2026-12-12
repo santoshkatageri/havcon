@@ -1,4 +1,4 @@
-name: KubeNivarak IaC Cost Guard
+name: HavCon IaC Cost Guard
 on:
   pull_request:
     paths:
