@@ -85,8 +85,8 @@ def create_gitops_remediation_pr(proposal: dict[str, Any], approved_by: str) -> 
             "### Automated DevOps + FinOps Remediation\n"
             f"- **Approved By:** `{approved_by}`\n"
             f"- **Incident:** `{proposal.get('reason', '')}`\n"
-            f"- **Monthly cost impact:** `{'-' if savings >= 0 else '+'}${abs(savings):.2f}`\n\n"
-            f"### Agent Analysis\n{proposal['analysis']}"
+            f"- **Monthly cost impact:** `{'-' if savings >= 0 else '+'}${abs(savings):.2f}`\n"
+            f"- **Cause:** `{rem.get('cause') or 'unknown'}`"
         ),
         head=branch,
         base=settings.github_base_branch,

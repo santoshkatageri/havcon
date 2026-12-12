@@ -1,9 +1,11 @@
 # Havcon — Architecture
 
 Havcon is a human-in-the-loop DevOps + FinOps agent for Kubernetes. It watches a cluster for
-crashing workloads, diagnoses them with an LLM supervisor that coordinates two specialists, prices the
-impact in dollars, and asks a human in Slack to approve a GitOps pull request. Nothing is written to a
-cluster: the only side effect is a pull request, and only after a person clicks Approve.
+crashing workloads, plans a fix with deterministic code, prices it in dollars, and either asks a human in
+Slack to approve a GitOps pull request (production, `HAVCON_PROD=1`) or applies it itself (anything else,
+including the flag being unset): a direct Deployment patch, or a commit to the GitOps repo for Argo CD apps.
+An applied fix is verified and reverted if the workload does not become healthy. One tool-free LLM call
+writes the incident report afterwards; model output never reaches the cluster.
 
 This document describes the architecture as built in this repository. Every claim below maps to a file
 in `src/`, `sql/` or `manifests/`.
@@ -16,7 +18,7 @@ Three processes, one database. They never call each other directly; they share P
 
 ```
                         ┌──────────────────────────────┐
-                        │  Kubernetes API (read-only)  │
+                        │  Kubernetes API (reads+patch)│
                         └───────────────┬──────────────┘
                                         │ list pods / logs / events / deployments / HPAs / nodes
                                         │
@@ -57,9 +59,10 @@ or without PostgreSQL.
 | Layer | Module | Responsibility |
 |:--|:--|:--|
 | Entry points | `src/workflows/watcher.py`, `src/api/slack_webhook.py`, `src/demo.py` | Trigger a scan, receive Slack callbacks, run a scripted demo |
-| Orchestration | `src/workflows/crash_triage.py`, `src/workflows/daily_digest.py` | Turn a detection into a proposal, an audit row and Slack blocks |
-| Agent graph | `src/agents/supervisor.py` | LangGraph state machine that routes between specialists |
-| Specialists | `src/agents/devops_agent.py`, `src/agents/finops_agent.py` | ReAct agents over cluster tools and cost tools |
+| Incident path | `src/incident.py`, `src/autoheal.py`, `src/verify.py`, `src/report.py` | Decide, act, verify/revert, outcome record, one tool-free report call. No agent graph |
+| Slack blocks, digest | `src/workflows/crash_triage.py`, `src/workflows/daily_digest.py` | Slack blocks for an incident; the daily digest |
+| Agent graph (Slack chat only) | `src/agents/supervisor.py` | LangGraph state machine that routes between specialists; not on the incident path |
+| Specialists (Slack chat only) | `src/agents/devops_agent.py`, `src/agents/finops_agent.py` | ReAct agents over cluster tools and cost tools |
 | Model | `src/llm.py` | `ChatOpenAI` when a key exists, deterministic offline model otherwise |
 | Tool access | `src/mcp_client.py`, `src/providers/tools.py` | MCP servers first, local LangChain tools as fallback |
 | Providers | `src/providers/` | `simulated` and `real` implementations of cluster and cost reads |
@@ -69,9 +72,9 @@ or without PostgreSQL.
 
 ---
 
-## 3. The agent graph
+## 3. The agent graph (Slack chat path only)
 
-`build_havcon_graph()` compiles a LangGraph `StateGraph` over `AgentState`
+The incident path (section 4) does not use this graph. `build_havcon_graph()` compiles a LangGraph `StateGraph` over `AgentState`
 (`messages`, `thread_id`, `iterations`, `next_worker`).
 
 ```
@@ -112,29 +115,31 @@ enum: `devops_agent`, `finops_agent`, `FINISH`.
 
 ---
 
-## 4. Primary flow — crash to pull request
+## 4. Primary flow — incident to outcome
 
 ```
-1  Watcher.scan_once()
-     reads pods, collects reasons, keeps CrashLoopBackOff / OOMKilled / ImagePullBackOff
-2  Watcher.filter_new_incidents()
-     dedupe key = (namespace, workload, reason), suppressed for WATCHER_COOLDOWN_SECONDS (900s)
-3  handle_pod_crash_event()
-     graph.ainvoke(prompt)  ->  supervisor -> specialists -> synthesize
-4  enqueue_remediation_proposal()
-     pgmq.send('remediation_approvals', proposal)  ->  msg_id
-5  log_audit_event(action_type='proposal_created')
-6  build_approval_slack_blocks(msg_id)
-     header + diagnosis + $/mo + [Approve & Open Git PR] [Reject]
-7  POST /slack/actions   (human clicks)
+1  Watcher.scan_once()             reads pods, keeps one incident per workload
+2  Watcher.filter_new_incidents()  dedupe key = (namespace, workload), suppressed for WATCHER_COOLDOWN_SECONDS (900s)
+3  incident.act()                  build_remediation() plans the fix from live cluster state, no model
+     enqueue_remediation_proposal() + audit 'proposal_created' (change set redacted)
+     try_auto_heal()               policy gate (HAVCON_PROD, protected namespaces, rate limit, Argo CD)
+4  Slack message                   the action taken or Approve / Reject buttons, $/mo, no model text
+5  incident.conclude()             if a fix was applied: wait up to HAVCON_VERIFY_WAIT_SECONDS (600) for a
+                                   new, complete rollout with healthy pods; otherwise revert the patch
+     audit 'incident_outcome'      type, remediator + version, redacted plan, path, verify result, time to healthy
+6  report.explain()                ONE tool-free LLM call over this workload's evidence + plan + outcome
+     Slack follow-up (thread)      text only; offline, a deterministic report is used
+7  POST /slack/actions   (production, human clicks)
      HMAC verify -> idempotency check -> read_and_archive_proposal(msg_id)
 8a approve: audit 'approved' -> create_gitops_remediation_pr() -> audit 'pr_opened'
 8b reject:  audit 'rejected', no PR
 ```
 
-The proposal payload carries `thread_id`, `namespace`, `deployment_name`, `pod_name`, `file_path`,
-`proposed_yaml_patch`, `estimated_monthly_savings` and the analysis text. The queue message id is the
-join key between Slack button, queue row and audit trail.
+Steps 1 to 5 contain no model call; step 6 runs after the outcome is recorded, and its failure only
+degrades the report. The queue message id is the join key between Slack button, queue row and audit trail.
+`human_action` in the outcome record is `pending` on the approval path: the answer is the later
+`approved` / `rejected` row with the same `thread_id`. Verification and revert apply to auto-applied
+fixes; a GitOps commit is verified but not reverted automatically.
 
 ---
 
@@ -148,7 +153,7 @@ join key between Slack button, queue row and audit trail.
 | Double click | In-process `_processed_action_ids` set under a lock | `process_slack_action_payload` |
 | Double spend | Queue message archived on first read, so a second read returns `None` | `read_and_archive_proposal` |
 | Auditability | Every transition appends to `audit_logs` with actor and JSONB payload | `src/db.py` |
-| No cluster writes | RBAC manifest grants `get`/`list`/`watch` only | `manifests/rbac-readonly.yaml` |
+| Cluster writes | Production: none, a human approves a PR. Non-production: a single-container patch, only if the cluster role grants `patch` (the shipped `rbac-readonly.yaml` does not) | `src/autoheal.py`, `docs/self-heal.md` |
 
 The two idempotency layers are deliberately redundant: the in-process set stops a fast double click,
 the archive stops a replay after a restart.
@@ -299,8 +304,8 @@ the internet, which matters for kn-dev, where only 80 and 443 are reachable.
 
 ### 8.5 Execution plane
 
-The execution plane is the path an approved change takes to a cluster. Havcon never writes to a
-cluster API:
+The execution plane is the path an approved change takes to a cluster. In production Havcon does not
+write to a cluster API:
 
 1. The gateway records the human approval in `audit_logs`.
 2. The bot opens a pull request against `ship-boring-ops`.

@@ -11,7 +11,10 @@ The operational policy these targets implement lives in the GitOps repo:
 
 - **Human authority is final.** The AI proposes, orchestrates and documents. Anything that changes
   runtime behaviour in `staging` or `prod` needs an explicit human approval recorded in `audit_logs`.
-- **Changes go through GitOps PRs only.** The cluster service account stays read-only.
+- **Production changes go through GitOps PRs and a human approval** (`HAVCON_PROD=1`). In non-production, auto-approve
+  mode patches the Deployment directly (or commits to the GitOps repo for Argo CD apps), verifies it and reverts it if
+  the workload does not become healthy; that needs a namespaced `patch` Role (see `docs/self-heal.md`). The shipped
+  cluster role is read-only.
 - **No secrets in git.** Every credential arrives through the `havcon-secrets` Secret or env vars.
 - **One environment at a time.** A target is proven in `dev` before it is enabled in `staging`, and
   in `staging` before `prod`. `prod-dr` never receives automated remediation.
@@ -39,8 +42,9 @@ right people, and keep coordinating cross-functional responders until closure.
 
 **Today (verified in code):**
 - `src/workflows/watcher.py` detects crash-looping pods by polling (`--once` under a CronJob). Dedupe
-  state is in-process, so the cooldown does not survive between runs.
-- `src/workflows/crash_triage.py` builds one remediation proposal and its Slack approval blocks.
+  state is kept in the store (Postgres in-cluster), so the cooldown survives between runs.
+- `src/incident.py` plans one remediation per incident, applies it under the approval policy, verifies it and
+  records the outcome; `src/workflows/crash_triage.py` builds the Slack blocks.
 - There is no incident object, no severity, no bridge, no responder routing.
 
 **Targets:**

@@ -9,9 +9,11 @@ from what is actually implemented today. Where the two differ, section 11 says s
 ## 1. What the product is
 
 A human-in-the-loop DevOps and FinOps agent. It watches Kubernetes environments, reasons about
-incidents and cost, proposes a change, and then waits for a human to approve it before anything is
-applied. It never writes to a cluster API. Approved changes travel as pull requests through a GitOps
-repository and are reconciled by a controller inside the target cluster.
+incidents and cost, and decides a fix with deterministic code. In production (`HAVCON_PROD=1`) it waits for a
+human to approve; approved changes travel as pull requests through a GitOps repository and are reconciled by a
+controller inside the target cluster. In non-production (the default when the flag is unset) it applies the fix
+itself, either by patching the Deployment or by committing to the GitOps repo for Argo CD apps, then verifies it
+and reverts a direct patch that does not heal the workload. See `docs/self-heal.md`.
 
 The commercial shape is open core: a self-hostable control plane, with a hosted multi-tenant edition
 and enterprise governance add-ons on top.

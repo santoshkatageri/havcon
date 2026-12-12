@@ -30,6 +30,11 @@ class ClusterProvider(Protocol):
         """Name of the Argo CD Application tracking this Deployment, if any."""
         ...
 
+    def rollout_status(self, namespace: str, name: str) -> tuple[int, bool]:
+        """(metadata.generation, rollout complete) of a Deployment. Complete means the controller
+        has observed that generation and all replicas are updated and ready."""
+        ...
+
     def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
         """Write path used only by the explicit auto-heal policy."""
         ...
