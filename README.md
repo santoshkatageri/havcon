@@ -183,3 +183,7 @@ It prints detected incident(s), queued proposal id(s), and Slack blocks.
 unset, applies fixes automatically (with an audit row, a per-workload rate limit and protected
 namespaces). See [docs/self-heal.md](docs/self-heal.md) and the
 [failure catalog](docs/failure-catalog.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
