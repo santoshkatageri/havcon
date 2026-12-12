@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Development on the KubeKloud dev cluster.
+# Development on the dev cluster.
 # Only the differences from base live here; everything else is inherited.
 resources:
   - ../../base

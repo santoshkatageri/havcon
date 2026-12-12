@@ -71,7 +71,7 @@ the differences. Nothing is duplicated between environments.
 | `prod` | AWS account 1 | `havcon` | every 5 min |
 | `staging` | AWS account 2 | `havcon` | every 10 min |
 | `prod-dr` | GCP account | `havcon` | every 5 min |
-| `dev` | KubeKloud dev | `havcon` | every 30 min |
+| `dev` | dev cluster | `havcon` | every 30 min |
 
 Render and apply:
 
@@ -148,9 +148,9 @@ Signature verification rules:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_API_KEY` | empty | If set, calls the OpenAI-compatible endpoint below; else offline model |
-| `LLM_BASE_URL` | `https://api.ai.kodekloud.com/v1` | OpenAI-compatible API base URL |
-| `LLM_MODEL` | `qwen/qwen3.8-flash` | Model id as the endpoint names it |
+| `LLM_API_KEY` | empty | Your API key. Bring your own: none is bundled |
+| `LLM_BASE_URL` | empty | Base URL of your OpenAI-compatible endpoint |
+| `LLM_MODEL` | empty | Model id as your endpoint names it |
 | `HAVCON_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
 | `HAVCON_COST` | `simulated` | `simulated` or `opencost` |
 | `HAVCON_STORE` | `auto` | `auto`, `postgres`, `memory` |
@@ -166,6 +166,12 @@ Signature verification rules:
 | `GITHUB_TOKEN` | empty | GitHub token for PR creation |
 | `GITHUB_REPO` | empty | `org/repo` for GitOps PR |
 | `GITHUB_BASE_BRANCH` | `main` | Base branch for PR |
+
+## Bring your own LLM key
+
+HavCon ships with no LLM provider, endpoint or key. Set `LLM_API_KEY`, `LLM_BASE_URL` and
+`LLM_MODEL` to use any OpenAI-compatible endpoint. If any of the three is empty, HavCon runs on the
+deterministic offline model and logs a warning naming what is missing.
 
 ## Crash watcher CLI
 
