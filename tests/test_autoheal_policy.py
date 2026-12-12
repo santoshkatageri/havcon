@@ -1,5 +1,6 @@
 """Approval policy, auto-heal paths (direct patch vs GitOps push) and failure planning."""
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -114,11 +115,55 @@ def test_argo_managed_workload_is_fixed_through_git(monkeypatch, tmp_path):
 def test_crashloop_after_bad_rollout_rolls_back_to_previous_revision():
     good = {"name": "app", "image": "app:1.0", "command": ["serve"]}
     bad = {"name": "app", "image": "app:1.0", "command": ["serve", "--bogus"], "env": [{"name": "X", "value": "1"}]}
-    cluster = FakeCluster(containers=[bad], revisions=[{"revision": 2, "containers": [bad]}, {"revision": 1, "containers": [good]}])
+    cluster = FakeCluster(containers=[bad], revisions=[{"revision": 2, "created": time.time() - 60, "containers": [bad]}, {"revision": 1, "created": time.time() - 9999, "containers": [good]}])
     incident = _oom_incident().__class__(namespace="chaos", pod_name="p", workload="app", reason="CrashLoopBackOff", container="app")
     rem = build_remediation(incident, cluster)
     assert rem.kind == "rollback"
     assert rem.changes == {"command": ["serve"], "env": None}
+
+
+def _crashloop():
+    return _oom_incident().__class__(namespace="chaos", pod_name="p", workload="app", reason="CrashLoopBackOff", container="app")
+
+
+def test_rollback_only_targets_the_immediately_previous_revision():
+    bad = {"name": "app", "image": "app:3"}
+    same = {"name": "app", "image": "app:3"}
+    older_good = {"name": "app", "image": "app:1"}
+    revs = [
+        {"revision": 3, "created": time.time() - 60, "containers": [bad]},
+        {"revision": 2, "created": time.time() - 999, "containers": [same]},  # identical spec: nothing to roll back to
+        {"revision": 1, "created": time.time() - 9999, "containers": [older_good]},  # never skipped ahead to
+    ]
+    assert build_remediation(_crashloop(), FakeCluster(containers=[bad], revisions=revs)).kind == "manual"
+
+
+def test_crashloop_in_an_old_revision_is_not_rolled_back():
+    good = {"name": "app", "image": "app:1"}
+    bad = {"name": "app", "image": "app:2"}
+    revs = [{"revision": 2, "created": time.time() - 86400, "containers": [bad]}, {"revision": 1, "created": time.time() - 90000, "containers": [good]}]
+    rem = build_remediation(_crashloop(), FakeCluster(containers=[bad], revisions=revs))
+    assert rem.kind == "manual" and "not rolled out" in rem.summary
+
+
+def test_direct_patch_is_guarded_by_resource_version(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from src.providers.real import KubernetesClusterProvider
+
+    p = KubernetesClusterProvider.__new__(KubernetesClusterProvider)
+    p.apps = MagicMock()
+    dep = MagicMock()
+    dep.metadata.resource_version = "42"
+    dep.spec.template.spec.containers = []
+    p.apps.read_namespaced_deployment.return_value = dep
+    import src.providers.real as real
+
+    monkeypatch.setattr(real, "_containers_as_dicts", lambda c: [{"name": "app", "image": "a"}])
+    p.apply_container_patch("ns", "app", "app", {"image": "b"})
+    ops = p.apps.patch_namespaced_deployment.call_args.kwargs["body"]
+    assert ops[0] == {"op": "test", "path": "/metadata/resourceVersion", "value": "42"}
+    assert ops[1]["op"] == "replace"
 
 
 def test_crashloop_without_history_needs_a_human():
