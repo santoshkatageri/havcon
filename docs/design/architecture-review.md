@@ -232,50 +232,56 @@ Invariants to encode as tests, since they are what a reviewer will ask about:
 
 Nothing here changes code. Implementation starts only after these are answered.
 
-## 6. Future target architecture (long-term, not current scope)
+## 6. v1 target architecture (lean, open source)
 
-The owner chose the diagram below as the long-term target. It is a direction, not a commitment: nothing
-in it is scheduled except where section 6.2 says so. Option E (section 3) is its repo-sized subset.
+The owner's chosen v1 target is the diagram below: two paths and a single Postgres. v2 (section 8) is
+the larger diagram, kept as the long-term direction.
 
-![HavCon future target architecture](future-target-architecture.png)
+![HavCon v1 target architecture](v1-target-architecture.png)
 
-**The incident path stays deterministic.** Detect, decide, act and verify are code (option B). The
-command-center agent, the LLM router and the domain agents serve Slack questions, reports and
-evidence gathering; they are never a hop on the incident path and never decide permissions.
+*Image note:* the "Kubernetes Events" box contains a garbled word ("mcnitored"/"mcrdented" in the
+render; presumably "monitored"). I could not regenerate the image in this session, so it is committed
+as received. Regenerate or correct the text before publishing it outside the repo.
 
-### 6.1 Deferred (in the diagram, not planned)
+### 6.1 What the diagram says, and how it maps to the code
 
-| Item | Status |
-|:--|:--|
-| Redis (state cache, shared agent state) | Deferred. Postgres covers state until measured otherwise |
-| API gateway (Envoy / Kong) | Deferred. Slack HMAC verification is the only ingress today |
-| Keycloak / full IdP | Deferred. Slack ids mapped to roles first; Dex/OIDC only when a web UI exists |
-| OPA | Deferred. Role checks as plain code first |
-| Cloud agent (multi-cloud, Terraform) and multi-cloud provisioning | Deferred. No code today |
-| Observability agent (Prometheus, Loki, Tempo) | Deferred until a real read-only backend is wired |
-| Web portal | Deferred. Slack only |
-| Separate MCP server per domain | Deferred. Only per external system, when it earns its deployment |
+| Diagram element | Today | Note |
+|:--|:--|:--|
+| Incident fast path: events/Alertmanager trigger, deterministic runbooks, instant execution, no LLM/RAG | `watcher.py` (5-minute CronJob), `diagnosis.py`, `remediation.py`, `autoheal.py` | Option B makes the fast path real by taking the model out of it |
+| Interactive path: Slack, auth/RBAC, redaction, command center, DevOps and FinOps agents | Slack HTTP events with HMAC (`slack_webhook.py`), LangGraph supervisor | Diagram says Socket Mode; HavCon uses HTTP events today. Not evaluated here |
+| Resources: offline eval suite, hybrid LLM router, single Postgres (pgvector, full-text, session state), no Redis | LLM profiles, Postgres (`audit_logs`, pgmq) | `resolution_traces` and `verified_runbooks` tables do not exist (`sql/` has neither) |
+| Closed loop: Slack feedback and 10-minute health check, verified fixes indexed, failed traces to the eval suite, "Promote to Fast-Path" PR | Nothing implemented | Section 7 details it; the health check is the verify step (W6) |
+| Cloud and Observability agents | Deferred (v2) | As in 8.1 |
 
-### 6.2 Staging plan
+### 6.2 Constraints on v1 (these override the diagram where they differ)
 
-1. **Act-first path and honest docs.** Option B, plus the docs corrections (W10).
-2. **Redaction and RBAC.** Redaction module (W11), Slack-id-to-role config, deterministic authz at
-   approval and tool boundaries, namespace scoping (W4).
-3. **Command center with DevOps and FinOps domains.** Chat and reports only; domain interface as in
-   option E; local/third-party routing by role and data class.
-4. **pgvector runbook and past-incident retrieval**, once there is a corpus.
-5. **The rest**, each item only on its own decision: section 6.1 items, in the owner's order.
+1. **The fast path calls remediation code directly, not through MCP.** The diagram routes it through the
+   DevOps MCP Server. With no model on the path, MCP adds a hop, a process and a trust boundary for no
+   benefit. MCP stays on the interactive path, for the agents' read tools.
+2. **Graduation is data, not generated code.** A fix an LLM proposed on the interactive path becomes a
+   fast-path runbook only as a *declarative runbook* (for example a typed change-set definition
+   validated against a schema, the form `Remediation` already uses), submitted as a human-reviewed
+   PR with a regression test and an eval golden case. No model-written code runs on the fast path.
+   The diagram's "N >= 3 repeated verified fixes" is a **placeholder with no data behind it**; the
+   threshold must be chosen from observed volume, and it only nominates a candidate for review.
+3. **Retrieved "verified fixes" inform, they never choose.** Retrieval over `verified_runbooks`
+   (RAG memory) can enrich reports and suggestions only. It never selects or parameterises an action.
+   Production actions stay behind the approval flag (`HAVCON_PROD`, `docs/self-heal.md`); nothing in
+   the loop changes that policy.
+4. **Event and Alertmanager triggers are new, unverified work.** Today detection is a 5-minute
+   CronJob that lists pods. A Kubernetes watch or an Alertmanager webhook needs its own design
+   (payload format, deduplication, ordering, authentication). I have not checked Alertmanager's
+   webhook format against its documentation. Until then the CronJob stays, and the fast path is
+   fast only after detection.
+5. **Impersonate-user RBAC needs tight scoping.** Kubernetes user impersonation is a powerful verb:
+   granting it broadly lets the agent act as almost anyone. First step: an in-code role map (Slack id
+   to role to namespaces), enforced before every tool call and approval (section 4, step 4). Only
+   later, if per-user Kubernetes identity is wanted, add impersonation limited by `resourceNames` to
+   specific users or groups, with tests that an out-of-scope impersonation is denied and audited. I
+   have not verified the exact RBAC syntax for impersonation here.
 
-Evaluation suites arrive with each stage, not at the end. Learning from feedback (section 7) is
-staged inside this plan.
-
-### 6.3 Named tools are unverified candidates
-
-The diagram names Presidio, LiteLLM, Langfuse, Promptfoo and ParadeDB (`pg_search`). None has been
-checked against primary documentation for licence, maintenance, fit or Kubernetes deployment, and none
-is a dependency. Each must be evaluated before adoption; in-repo options exist for some (the existing
-provider profiles for model routing, pytest for evals, pgvector for retrieval). A CNCF submission
-should prefer fewer, well-understood dependencies.
+Also unchanged: the incident path stays deterministic; redaction (W11) precedes any third-party model;
+Promptfoo and other named tools are unverified candidates (8.3).
 
 ## 7. Learning from feedback ("agent training")
 
@@ -370,13 +376,53 @@ never selects or parameterises an action, and retrieved text is treated as untru
 - pgvector retrieval: **stage 4**, as already planned.
 - Everything else (dashboards, model drafting of runbooks, fine-tuning): **stage 5**, on its own decision.
 
-### 7.9 Proposed v1 simplification (not confirmed)
+### 7.9 Relation to the v1 target
 
-The owner shared a leaner "v1" diagram: a fast path with no LLM or RAG, an interactive path (Slack,
-auth/RBAC, redaction, command center), DevOps and FinOps active, Cloud and Observability deferred,
-and a single Postgres. **Status: proposed; the owner has not confirmed it as the v1 target.** Review
-notes so far: the fast path should call remediation code directly rather than through MCP (MCP adds a
-hop and a trust boundary for no gain on a path with no model); impersonate-user RBAC needs tight
-scoping (what identity the Kubernetes API sees, what is audited); and an Alertmanager trigger is
-unverified (I have not checked its webhook format or how it would replace the polling watcher).
-This direction matches options B and E and the staging plan above.
+Section 6 adopts the lean v1 diagram, which already contains this loop (feedback and 10-minute health
+check, resolution traces, verified runbooks, graduation PR). Section 7 is the detailed version, and
+where they differ the constraints in 6.2 win.
+
+## 8. v2: future architecture (long-term, not current scope)
+
+The owner kept the diagram below as the long-term (v2) target; v1 is section 6. It is a direction, not a
+commitment: nothing in it is scheduled except where section 8.2 says so.
+
+![HavCon v2 future architecture](v2-future-architecture.png)
+
+**The incident path stays deterministic.** Detect, decide, act and verify are code (option B). The
+command-center agent, the LLM router and the domain agents serve Slack questions, reports and
+evidence gathering; they are never a hop on the incident path and never decide permissions.
+
+### 8.1 Deferred (in the diagram, not planned)
+
+| Item | Status |
+|:--|:--|
+| Redis (state cache, shared agent state) | Deferred. Postgres covers state until measured otherwise |
+| API gateway (Envoy / Kong) | Deferred. Slack HMAC verification is the only ingress today |
+| Keycloak / full IdP | Deferred. Slack ids mapped to roles first; Dex/OIDC only when a web UI exists |
+| OPA | Deferred. Role checks as plain code first |
+| Cloud agent (multi-cloud, Terraform) and multi-cloud provisioning | Deferred. No code today |
+| Observability agent (Prometheus, Loki, Tempo) | Deferred until a real read-only backend is wired |
+| Web portal | Deferred. Slack only |
+| Separate MCP server per domain | Deferred. Only per external system, when it earns its deployment |
+
+### 8.2 Staging plan
+
+1. **Act-first path and honest docs.** Option B, plus the docs corrections (W10).
+2. **Redaction and RBAC.** Redaction module (W11), Slack-id-to-role config, deterministic authz at
+   approval and tool boundaries, namespace scoping (W4).
+3. **Command center with DevOps and FinOps domains.** Chat and reports only; domain interface as in
+   option E; local/third-party routing by role and data class.
+4. **pgvector runbook and past-incident retrieval**, once there is a corpus.
+5. **The rest**, each item only on its own decision: section 8.1 items, in the owner's order.
+
+Evaluation suites arrive with each stage, not at the end. Learning from feedback (section 7) is
+staged inside this plan. v1 (section 6) is stages 1 to 3 of it.
+
+### 8.3 Named tools are unverified candidates
+
+The diagram names Presidio, LiteLLM, Langfuse, Promptfoo and ParadeDB (`pg_search`). None has been
+checked against primary documentation for licence, maintenance, fit or Kubernetes deployment, and none
+is a dependency. Each must be evaluated before adoption; in-repo options exist for some (the existing
+provider profiles for model routing, pytest for evals, pgvector for retrieval). A CNCF submission
+should prefer fewer, well-understood dependencies.
