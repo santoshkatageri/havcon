@@ -7,6 +7,7 @@ name = "havcon-mvp"
 version = "0.1.0"
 description = "Unified DevOps & FinOps AI Agent for Kubernetes and Cloud Environments"
 readme = "README.md"
+license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 dependencies = [
     "langgraph>=0.2.50",

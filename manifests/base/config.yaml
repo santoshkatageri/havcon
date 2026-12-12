@@ -18,8 +18,10 @@ data:
   HAVCON_ALLOW_UNSIGNED: "0"
   WATCHER_COOLDOWN_SECONDS: "900"
 
-  LLM_BASE_URL: "https://api.ai.kodekloud.com/v1"
-  LLM_MODEL: "qwen/qwen3.8-flash"
+  # Bring your own key: set LLM_BASE_URL and LLM_MODEL in an overlay and LLM_API_KEY in the Secret.
+  # Left empty, HavCon runs on the offline deterministic model.
+  LLM_BASE_URL: ""
+  LLM_MODEL: ""
 
   K8S_MCP_URL: "http://kubernetes-mcp-server.havcon.svc.cluster.local:8080/sse"
   OPENCOST_MCP_URL: "http://opencost.havcon.svc.cluster.local:9003/mcp"

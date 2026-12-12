@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -8,6 +9,8 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_openai import ChatOpenAI
 
 from src.config import settings
+
+log = logging.getLogger(__name__)
 
 
 class OfflineDeterministicChatModel(BaseChatModel):
@@ -62,12 +65,16 @@ class OfflineDeterministicChatModel(BaseChatModel):
 
 
 def get_chat_model() -> BaseChatModel:
+    """Bring-your-own-key: the real LLM needs LLM_API_KEY, LLM_BASE_URL and LLM_MODEL."""
     api_key = settings.llm_api_key.strip()
-    if api_key:
-        return ChatOpenAI(
-            model=settings.llm_model,
-            temperature=0,
-            api_key=api_key,
-            base_url=settings.llm_base_url,
-        )
+    base_url = settings.llm_base_url.strip()
+    model = settings.llm_model.strip()
+    if api_key and base_url and model:
+        return ChatOpenAI(model=model, temperature=0, api_key=api_key, base_url=base_url)
+    missing = [n for n, v in (("LLM_API_KEY", api_key), ("LLM_BASE_URL", base_url), ("LLM_MODEL", model)) if not v]
+    log.warning(
+        "LLM not configured (missing %s): using the offline deterministic model. "
+        "Set LLM_API_KEY, LLM_BASE_URL and LLM_MODEL to use your own OpenAI-compatible endpoint.",
+        ", ".join(missing),
+    )
     return OfflineDeterministicChatModel()
