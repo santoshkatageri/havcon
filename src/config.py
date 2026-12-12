@@ -5,8 +5,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # Bring your own key: no provider, endpoint or model is bundled. The real LLM is used only
-    # when all three are set (any OpenAI-compatible endpoint); otherwise the offline model runs.
+    # LLM selection. LLM_PROVIDER names a profile in LLM_PROVIDERS_FILE (see
+    # config/llm-providers.example.yaml); its key comes from the env var the profile names.
+    # Nothing set = offline deterministic model.
+    llm_provider: str = ""
+    llm_providers_file: str = ""
+    # Legacy single endpoint, used only when LLM_PROVIDER is empty and all three are set.
     llm_api_key: str = ""
     llm_base_url: str = ""
     llm_model: str = ""

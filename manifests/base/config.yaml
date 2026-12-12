@@ -18,10 +18,10 @@ data:
   HAVCON_ALLOW_UNSIGNED: "0"
   WATCHER_COOLDOWN_SECONDS: "900"
 
-  # Bring your own key: set LLM_BASE_URL and LLM_MODEL in an overlay and LLM_API_KEY in the Secret.
-  # Left empty, HavCon runs on the offline deterministic model.
-  LLM_BASE_URL: ""
-  LLM_MODEL: ""
+  # LLM: empty LLM_PROVIDER = offline model. Profiles come from the optional
+  # havcon-llm-providers ConfigMap, keys from the optional havcon-llm-keys Secret.
+  LLM_PROVIDER: ""
+  LLM_PROVIDERS_FILE: "/etc/havcon/llm/llm-providers.yaml"
 
   K8S_MCP_URL: "http://kubernetes-mcp-server.havcon.svc.cluster.local:8080/sse"
   OPENCOST_MCP_URL: "http://opencost.havcon.svc.cluster.local:9003/mcp"
