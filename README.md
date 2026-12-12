@@ -12,7 +12,7 @@ It keeps the LangGraph supervisor/specialist architecture and can run in two mod
 |---|---|---|
 | Cluster data | Fixed realistic fixture set | Kubernetes read-only API client |
 | Cost data | Derived from simulated cluster (hourly×730=monthly) | OpenCost API/MCP |
-| LLM | Deterministic offline model | ChatOpenAI |
+| LLM | Deterministic offline model | Selected provider profile (OpenAI-compatible or Anthropic) |
 | Store | In-process memory audit+queue | PostgreSQL (`pgmq` queue + audit table) |
 | Slack replies | Logged locally when no bot token | `chat.postMessage` via Slack SDK |
 | GitHub PR | Mockable in tests/demo | Real PR via PyGithub |
@@ -106,8 +106,7 @@ kubectl -n havcon create secret generic havcon-secrets \
   --from-literal=DATABASE_URL="postgresql://user:password@postgres:5432/havcon" \
   --from-literal=SLACK_BOT_TOKEN="<slack-bot-token>" \
   --from-literal=SLACK_SIGNING_SECRET="<slack-signing-secret>" \
-  --from-literal=GITHUB_TOKEN="<github-token>" \
-  --from-literal=LLM_API_KEY="<llm-api-key>"
+  --from-literal=GITHUB_TOKEN="<github-token>"
 
 # GITHUB_REPO and GITHUB_ENV_DIR are non-secret and come from each overlay ConfigMap.
 ```
@@ -144,13 +143,41 @@ Signature verification rules:
 - Enforced whenever `SLACK_SIGNING_SECRET` is set.
 - Can only be bypassed if `SLACK_SIGNING_SECRET` is empty **and** `HAVCON_ALLOW_UNSIGNED=1`.
 
+## LLM providers
+
+HavCon ships no model, endpoint or key. With nothing configured it runs the deterministic offline
+model. To use a real LLM, define named profiles and pick one:
+
+1. Copy `config/llm-providers.example.yaml` and edit it. A profile has `type`
+   (`openai-compatible` or `anthropic`), `model`, `base_url` (required for `openai-compatible`)
+   and `api_key_env`, the **name** of the environment variable that holds the key.
+   Omit `api_key_env` for keyless endpoints such as Ollama.
+2. Set `LLM_PROVIDERS_FILE` to that file and `LLM_PROVIDER` to a profile name.
+3. Provide each key you use as an environment variable (shell, `.env` for local runs, or a Secret).
+
+In Kubernetes, the base manifests mount an optional ConfigMap and read an optional Secret:
+
+```bash
+kubectl -n havcon create configmap havcon-llm-providers --from-file=llm-providers.yaml=./llm-providers.yaml
+kubectl -n havcon create secret generic havcon-llm-keys --from-literal=OPENAI_API_KEY="<key>"   # one key per profile
+# then set LLM_PROVIDER in the overlay ConfigMap
+```
+
+Behaviour: unset `LLM_PROVIDER` or an empty key for the selected profile gives the offline model
+(with a warning for the latter); an unknown profile name or malformed file raises at startup of
+the first analysis. `type: anthropic` needs `pip install 'havcon-mvp[anthropic]'`.
+
+**Adding a provider type:** add its constant to `PROVIDER_TYPES` in `src/llm_providers.py` and a
+branch in `_build` in `src/llm.py` returning a LangChain `BaseChatModel`, plus a test in
+`tests/test_llm_provider.py`. Any service exposing an OpenAI-style `/v1` API needs no code, only a profile.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_API_KEY` | empty | If set, calls the OpenAI-compatible endpoint below; else offline model |
-| `LLM_BASE_URL` | `https://api.ai.kodekloud.com/v1` | OpenAI-compatible API base URL |
-| `LLM_MODEL` | `qwen/qwen3.8-flash` | Model id as the endpoint names it |
+| `LLM_PROVIDER` | empty | Name of the active profile in `LLM_PROVIDERS_FILE`; empty = offline model. See [LLM providers](#llm-providers) |
+| `LLM_PROVIDERS_FILE` | empty | Path to the provider profiles YAML |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | empty | Legacy single OpenAI-compatible endpoint; used only if `LLM_PROVIDER` is empty and all three are set |
 | `HAVCON_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
 | `HAVCON_COST` | `simulated` | `simulated` or `opencost` |
 | `HAVCON_STORE` | `auto` | `auto`, `postgres`, `memory` |

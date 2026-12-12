@@ -59,6 +59,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: havcon-config
+            # Per-provider LLM keys (one Secret key per profile's api_key_env). Optional.
+            - secretRef:
+                name: havcon-llm-keys
+                optional: true
           env:
             - name: DATABASE_URL
               valueFrom:
@@ -80,12 +84,6 @@ spec:
                 secretKeyRef:
                   name: havcon-secrets
                   key: GITHUB_TOKEN
-            - name: LLM_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: havcon-secrets
-                  key: LLM_API_KEY
-                  optional: true
           readinessProbe:
             httpGet:
               path: /healthz
@@ -117,9 +115,16 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: llm-providers
+              mountPath: /etc/havcon/llm
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: llm-providers
+          configMap:
+            name: havcon-llm-providers
+            optional: true
 ---
 apiVersion: v1
 kind: Service

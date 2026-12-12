@@ -181,7 +181,7 @@ Every external dependency has a fallback, which is why the suite runs with no cr
 
 | Dependency | Real mode | Fallback | Trigger |
 |:--|:--|:--|:--|
-| LLM | `ChatOpenAI` | deterministic offline model | `LLM_API_KEY` empty |
+| LLM | provider profile (`ChatOpenAI` / `ChatAnthropic`) | deterministic offline model | `LLM_PROVIDER` empty or key missing |
 | Cluster reads | `kubernetes` client | `SimulatedClusterProvider` | `HAVCON_CLUSTER=simulated` |
 | Cost reads | OpenCost HTTP API | `SimulatedCostProvider` | `HAVCON_COST=simulated` |
 | Tool transport | MCP over SSE | local LangChain tools | MCP server unreachable |

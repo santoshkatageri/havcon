@@ -1,0 +1,26 @@
+# Copy to llm-providers.yaml (or mount from a ConfigMap) and point LLM_PROVIDERS_FILE at it.
+# Select one with LLM_PROVIDER=<name>. No secrets here: api_key_env is the NAME of the
+# environment variable holding the key (set it from a Kubernetes Secret or your shell).
+#
+# type: openai-compatible  (OpenAI, Qwen/DashScope, Ollama, vLLM, any /v1 endpoint) | anthropic
+# Model ids and base URLs below are placeholders; use the ones your provider documents.
+providers:
+  openai:
+    type: openai-compatible
+    base_url: https://api.openai.com/v1
+    model: <model-id>
+    api_key_env: OPENAI_API_KEY
+  qwen:
+    type: openai-compatible
+    base_url: <your-qwen-openai-compatible-endpoint>
+    model: <model-id>
+    api_key_env: QWEN_API_KEY
+  ollama:
+    type: openai-compatible
+    base_url: http://localhost:11434/v1
+    model: <local-model-name>
+    # no api_key_env: Ollama needs no key
+  anthropic:
+    type: anthropic          # needs: pip install 'havcon-mvp[anthropic]'
+    model: <model-id>
+    api_key_env: ANTHROPIC_API_KEY

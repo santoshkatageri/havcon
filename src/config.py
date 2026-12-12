@@ -5,10 +5,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # Any OpenAI-compatible endpoint. Empty llm_api_key selects the offline model.
+    # LLM selection. LLM_PROVIDER names a profile in LLM_PROVIDERS_FILE (see
+    # config/llm-providers.example.yaml); its key comes from the env var the profile names.
+    # Nothing set = offline deterministic model.
+    llm_provider: str = ""
+    llm_providers_file: str = ""
+    # Legacy single endpoint, used only when LLM_PROVIDER is empty and all three are set.
     llm_api_key: str = ""
-    llm_base_url: str = "https://api.ai.kodekloud.com/v1"
-    llm_model: str = "qwen/qwen3.8-flash"
+    llm_base_url: str = ""
+    llm_model: str = ""
     # Placeholder only — supply a real value via env/Secret.
     database_url: str = "postgresql://user:password@localhost:5432/havcon"
 
