@@ -174,3 +174,11 @@ python -m src.workflows.watcher --once
 ```
 
 It prints detected incident(s), queued proposal id(s), and Slack blocks.
+
+
+## Approval policy and self-heal
+
+`HAVCON_PROD=1` requires a human approval for every fix; anything else, including the flag being
+unset, applies fixes automatically (with an audit row, a per-workload rate limit and protected
+namespaces). See [docs/self-heal.md](docs/self-heal.md) and the
+[failure catalog](docs/failure-catalog.md).

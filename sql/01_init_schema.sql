@@ -1,6 +1,5 @@
--- Milestone 1: Unified PostgreSQL Schema (JSONB + pgvector + pgmq)
+-- Milestone 1: PostgreSQL Schema (JSONB audit trail + pgmq approval queue)
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS vector;
 
 -- pgmq may be installed either as a packaged extension or via the upstream plain-SQL script.
 DO $$
@@ -43,14 +42,3 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_thread_id ON audit_logs(thread_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
-
--- Vector memory for past incident triage and runbooks
-CREATE TABLE IF NOT EXISTS incident_memory (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    namespace TEXT NOT NULL,
-    workload_name TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    monthly_cost_impact NUMERIC(10, 2) DEFAULT 0.00,
-    embedding vector(1536),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);

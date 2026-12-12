@@ -8,6 +8,9 @@ class ContainerStatusRecord:
     name: str
     restart_count: int
     reason: str
+    last_terminated_reason: str = ""
+    ready: bool = True
+    message: str = ""
 
 
 @dataclass(frozen=True)
@@ -18,6 +21,7 @@ class PodRecord:
     phase: str
     reason: str
     container_statuses: list[ContainerStatusRecord]
+    age_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,7 @@ class NamespaceEventRecord:
     type: str
     reason: str
     message: str
+    object_name: str = ""
 
 
 @dataclass(frozen=True)

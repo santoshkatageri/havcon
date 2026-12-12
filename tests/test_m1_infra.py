@@ -18,7 +18,6 @@ def test_m1_readonly_rbac_has_zero_write_verbs():
 def test_m1_sql_schema_defines_pgmq_and_audit_logs():
     sql_text = Path("sql/01_init_schema.sql").read_text()
     assert "CREATE EXTENSION IF NOT EXISTS pgmq;" in sql_text
-    assert "CREATE EXTENSION IF NOT EXISTS vector;" in sql_text
     assert "pgmq.create('remediation_approvals')" in sql_text
     assert "CREATE TABLE IF NOT EXISTS audit_logs" in sql_text
 

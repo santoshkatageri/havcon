@@ -8,4 +8,5 @@ class AgentState(TypedDict):
     thread_id: str
     next_worker: str
     iterations: int
+    incident: dict[str, Any] | None
     proposed_pr_payload: dict[str, Any] | None

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -26,14 +25,14 @@ class OfflineDeterministicChatModel(BaseChatModel):
 
     def with_structured_output(self, schema):
         class _Router:
-            def __init__(self):
-                self.calls = 0
+            """Routes from the run's own messages, so one compiled graph can serve
+            any number of runs (no per-graph call counter)."""
 
             def invoke(self, messages):
-                self.calls += 1
-                if self.calls == 1:
+                contents = [str(m.content) for m in messages]
+                if not any(c.startswith("[DevOps Analysis]") for c in contents):
                     return schema(next_worker="devops_agent", reasoning="Need Kubernetes diagnostics first")
-                if self.calls == 2:
+                if not any(c.startswith("[FinOps Analysis]") for c in contents):
                     return schema(next_worker="finops_agent", reasoning="Need cost and waste quantification")
                 return schema(next_worker="FINISH", reasoning="Both specialist passes complete")
 
@@ -43,17 +42,19 @@ class OfflineDeterministicChatModel(BaseChatModel):
         text = "\n".join([m.content for m in messages if isinstance(m.content, str)])
 
         if "Synthesize the DevOps and FinOps findings" in text:
-            dollar_values = re.findall(r"\$\d+(?:\.\d+)?", text)
-            monthly = next((v for v in dollar_values if "/mo" in text[text.find(v): text.find(v) + 20]), None)
-            if not monthly:
-                monthly = dollar_values[-1] if dollar_values else "$0.00"
-            hourly = dollar_values[0] if dollar_values else "$0.00"
+            def line(prefix: str, default: str) -> str:
+                for m in messages:
+                    if isinstance(m.content, str):
+                        for ln in m.content.splitlines():
+                            if ln.startswith(prefix):
+                                return ln[len(prefix):].strip()
+                return default
+
             summary = (
                 "Executive Report\n"
-                "1) Root Cause / Status: ledger-worker in payments-staging is in CrashLoopBackOff due to OOMKilled at 512Mi memory limit; "
-                "checkout-api in staging is significantly over-provisioned on CPU.\n"
-                f"2) Monthly & Hourly Cost Impact ($): detected hourly impact {hourly} and monthly impact {monthly}.\n"
-                "3) Safe Next Action: raise ledger-worker memory limits/requests, rightsize checkout-api CPU requests, and open a GitOps PR after approval."
+                f"1) Root Cause / Status: {line('Root cause:', 'no crashing workload found')}\n"
+                f"2) Monthly & Hourly Cost Impact ($): {line('Cost impact:', 'hourly $0.00, monthly $0.00')}\n"
+                f"3) Safe Next Action: {line('Suggested action:', 'no action required')}"
             )
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=summary))])
 

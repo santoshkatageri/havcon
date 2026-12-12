@@ -2,8 +2,8 @@
 #
 # The CLI implements `--once` only (continuous mode exits with an error), so a CronJob is the
 # correct shape: each run scans the cluster, dedupes against WATCHER_COOLDOWN_SECONDS, and exits.
-# Dedupe state is in-process, so the cooldown only holds within a single run; the queue and the
-# audit trail are what make repeated runs safe.
+# Each run is a fresh process, so dedupe lives in the store (Postgres): a workload with a proposal
+# newer than WATCHER_COOLDOWN_SECONDS is skipped.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
