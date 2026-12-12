@@ -231,3 +231,47 @@ Invariants to encode as tests, since they are what a reviewer will ask about:
 5. Should the docs correction (step 1) ship as its own PR first? (Recommended.)
 
 Nothing here changes code. Implementation starts only after these are answered.
+
+## 6. Future target architecture (long-term, not current scope)
+
+The owner chose the diagram below as the long-term target. It is a direction, not a commitment: nothing
+in it is scheduled except where section 6.2 says so. Option E (section 3) is its repo-sized subset.
+
+![HavCon future target architecture](future-target-architecture.png)
+
+**The incident path stays deterministic.** Detect, decide, act and verify are code (option B). The
+command-center agent, the LLM router and the domain agents serve Slack questions, reports and
+evidence gathering; they are never a hop on the incident path and never decide permissions.
+
+### 6.1 Deferred (in the diagram, not planned)
+
+| Item | Status |
+|:--|:--|
+| Redis (state cache, shared agent state) | Deferred. Postgres covers state until measured otherwise |
+| API gateway (Envoy / Kong) | Deferred. Slack HMAC verification is the only ingress today |
+| Keycloak / full IdP | Deferred. Slack ids mapped to roles first; Dex/OIDC only when a web UI exists |
+| OPA | Deferred. Role checks as plain code first |
+| Cloud agent (multi-cloud, Terraform) and multi-cloud provisioning | Deferred. No code today |
+| Observability agent (Prometheus, Loki, Tempo) | Deferred until a real read-only backend is wired |
+| Web portal | Deferred. Slack only |
+| Separate MCP server per domain | Deferred. Only per external system, when it earns its deployment |
+
+### 6.2 Staging plan
+
+1. **Act-first path and honest docs.** Option B, plus the docs corrections (W10).
+2. **Redaction and RBAC.** Redaction module (W11), Slack-id-to-role config, deterministic authz at
+   approval and tool boundaries, namespace scoping (W4).
+3. **Command center with DevOps and FinOps domains.** Chat and reports only; domain interface as in
+   option E; local/third-party routing by role and data class.
+4. **pgvector runbook and past-incident retrieval**, once there is a corpus.
+5. **The rest**, each item only on its own decision: section 6.1 items, in the owner's order.
+
+Evaluation suites arrive with each stage, not at the end.
+
+### 6.3 Named tools are unverified candidates
+
+The diagram names Presidio, LiteLLM, Langfuse, Promptfoo and ParadeDB (`pg_search`). None has been
+checked against primary documentation for licence, maintenance, fit or Kubernetes deployment, and none
+is a dependency. Each must be evaluated before adoption; in-repo options exist for some (the existing
+provider profiles for model routing, pytest for evals, pgvector for retrieval). A CNCF submission
+should prefer fewer, well-understood dependencies.
