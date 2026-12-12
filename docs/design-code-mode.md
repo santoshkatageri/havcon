@@ -1,6 +1,6 @@
 # Design proposal: code mode alongside MCP tools
 
-Status: **proposal, nothing implemented.** Open decisions are in section 9.
+Status: **parked in backlog (2026-12-12).** HavCon stays on MCP tools; code mode is not planned until revisited. Nothing implemented. Open decisions are in section 9.
 
 ## 1. What Cloudflare's Code Mode is (verified from primary sources)
 
