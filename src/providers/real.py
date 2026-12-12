@@ -60,7 +60,13 @@ class KubernetesClusterProvider(ClusterProvider):
         return pods
 
     def get_pod_logs(self, namespace: str, pod_name: str, tail_lines: int = 50) -> str:
-        return self.core.read_namespaced_pod_log(name=pod_name, namespace=namespace, tail_lines=tail_lines)
+        try:
+            return self.core.read_namespaced_pod_log(name=pod_name, namespace=namespace, tail_lines=tail_lines)
+        except k8s_client.ApiException as exc:
+            # A container that never started (ImagePullBackOff, CreateContainerConfigError) has no logs.
+            # Return the reason as text so the agent can use it instead of crashing the pass.
+            reason = (exc.body and json.loads(exc.body).get("message")) if exc.body and exc.body.lstrip().startswith("{") else exc.reason
+            return f"[no logs available: {reason or exc.status}]"
 
     def list_namespace_events(self, namespace: str) -> list[NamespaceEventRecord]:
         events = self.core.list_namespaced_event(namespace=namespace).items
