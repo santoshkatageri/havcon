@@ -62,7 +62,12 @@ class OfflineDeterministicChatModel(BaseChatModel):
 
 
 def get_chat_model() -> BaseChatModel:
-    api_key = settings.openai_api_key.strip()
+    api_key = settings.llm_api_key.strip()
     if api_key:
-        return ChatOpenAI(model=settings.openai_model, temperature=0, api_key=api_key)
+        return ChatOpenAI(
+            model=settings.llm_model,
+            temperature=0,
+            api_key=api_key,
+            base_url=settings.llm_base_url,
+        )
     return OfflineDeterministicChatModel()
