@@ -47,6 +47,7 @@ Pieces that already work well and should be kept:
 | W8 | **Slack chat path blocks on the whole graph.** `slack_events` awaits `_run_graph_for_text` before returning, and builds MCP tools and a graph per message. | `slack_webhook.py` | Slack expects an ack within 3 s; retries are ignored via `X-Slack-Retry-Num`, but the ack is still late |
 | W9 | **Detection is polling at 5-minute granularity**, one fresh process per run (fresh MCP client and graph each time). | `manifests/base/watcher-cronjob.yaml`, `mcp_client.py` | Up to 5 minutes before anything starts, even with a fast fix path |
 | W10 | **Docs contradict the code.** "It never writes to a cluster API" (`ARCHITECTURE_CURRENT.md:13`, `ARCHITECTURE.md:302`) and "The cluster service account stays read-only" (`ROADMAP.md:14`) are false in auto mode, which patches Deployments (`docs/self-heal.md` says so). `ARCHITECTURE_CURRENT.md` also describes an 11-service target (identity, registry, NoSQL projection, mTLS) beside a code base of about 2,900 lines, and `ROADMAP.md` still says dedupe is in-process. | files cited | For a CNCF review this is the most visible problem, and the cheapest to fix |
+| W11 | **Secrets can reach Slack, the audit log and PRs.** A rollback change set includes `env`/`envFrom` of the previous revision (`ROLLBACK_KEYS`), and `changes_as_yaml` prints it into the Slack message; the same dict is stored in the `proposal_created` audit row. Env values are not redacted anywhere. | `remediation.py` (`ROLLBACK_KEYS`, `changes_as_yaml`), `crash_triage.py` | A secret kept in a plain env value is copied to Slack and Postgres. Log tails and events sent to the LLM are not redacted either |
 
 ## 3. Options
 
@@ -93,18 +94,124 @@ Deterministic pipeline plus a plain provider call for the explanation.
 - Cons: removes the part of the project that makes it an "agent"; B already gets most of the benefit
   while leaving the choice open.
 
+### E. Command center and domain agents (the reference diagram, mapped to HavCon)
+
+Reference: a bank chatbot with UI, identity provider, API, a coordinator agent, domain agents each
+behind its own MCP server, authorisation, PII redaction, an agent evaluation suite, self-hosted or
+third-party LLM, and a session store.
+
+**Honest assessment.** The reference is a request/response assistant: every hop is something a user
+asked for, so extra LLM calls cost seconds of waiting, not downtime. HavCon's main job is incident
+response, where W1 and W2 show that extra model hops are the problem. So E must not put the
+coordinator in front of the incident path. It fits two other places: (1) Slack questions and reports,
+(2) the structure of the code, as domain packages. Mapping:
+
+| Reference component | HavCon | Verdict |
+|:--|:--|:--|
+| UI, API, identity provider | Slack (HMAC-verified, `slack_webhook.py`) today; OIDC only if a web UI is added | Keep Slack; no new UI |
+| Coordinator agent | **Command center**: routes Slack questions to a domain, composes reports from domain evidence | Adopt for the chat path only. Not a hop on detect/decide/act |
+| Domain agents (DevOps, Cloud, Observability, FinOps) | A domain = read-only evidence gatherer + optional remediator plugins, behind a fixed interface | Adopt as code structure (see below) |
+| One MCP server per domain | Kubernetes and OpenCost MCP exist (`manifests/base/mcp-servers.yaml`); in-process providers are the fallback | Adopt per external system, not per agent. Extra servers are extra deployments |
+| Authorisation | Flat approver allow-list today (`SLACK_APPROVER_IDS`) | Adopt, see RBAC below |
+| PII redaction | None (W11) | Adopt: required before any third-party LLM |
+| Agent evaluation suite | Unit tests and offline model only | Adopt as pytest suites, see below |
+| Self-hosted / third-party LLM | Provider profiles (`openai-compatible`, `anthropic`); Ollama and vLLM already fit `openai-compatible` per `config/llm-providers.example.yaml` | Adopt with per-role routing, see below |
+| Session store | Not needed for incidents (`audit_logs` is the record). Needed only for Slack conversations | Small Postgres table keyed by Slack thread, chat path only |
+
+**Domains and what exists.** DevOps (Kubernetes workloads) and FinOps (OpenCost, simulated or live)
+have code. **Observability and Cloud have no code today** (the failure catalog lists them as
+planned); each needs a real read-only backend first (for example Prometheus for observability, a cloud
+provider API for cloud). Do not add an empty agent for them. Interface sketch, not an existing API:
+
+```text
+Domain:       name, evidence(incident|question, scope) -> Evidence   # read-only, namespace/project scoped
+              remediators: list[Remediator]                          # optional; each has plan/apply/verify (see B)
+CommandCenter: route(question, user) -> Domain   # deterministic (slash command / keyword) first, LLM only if ambiguous
+               answer(question, evidence) -> text  # one no-tools model call over redacted evidence
+```
+
+**Vector store.** Not needed for the incident path: classification and planning are deterministic.
+It would serve (a) runbook and past-incident retrieval to help the explanation or Slack answers,
+(b) similar-incident lookup. Today `incident_memory` is schema-only (`ROADMAP.md`, DK-5) and
+pgvector is already in the Postgres image the project uses. Compare:
+
+| Option | For | Against |
+|:--|:--|:--|
+| **pgvector in the existing Postgres** (recommended) | No new service, same backup, RBAC and audit; fine for thousands of incidents/runbook chunks | Less tuning and fewer features than a dedicated engine |
+| Dedicated engine (Qdrant, Weaviate, Milvus, Chroma) | Scale, hybrid search, filtering features | A new stateful service to run, secure and document; unjustified at this size. Feature claims not checked against primary docs |
+| No vector store, keyword search over runbooks in Postgres (`tsvector`) | Simplest; no embedding provider | Weaker on paraphrase |
+
+Recommendation: start with no retrieval, add pgvector only when there is a corpus (resolved
+incidents with outcomes from step 3 of B, plus runbooks). It also needs an embedding model: another
+provider setting, local or API. Retrieved text is untrusted prompt input; retrieval may inform an
+explanation but never gates or selects an action.
+
+**Local and third-party LLM routing.** Today one profile is selected (`LLM_PROVIDER`). Proposed:
+map *roles* to profiles (for example `router`, `explain`, `report`), with a rule by data class:
+unredacted evidence goes only to a profile marked `local: true`; a third-party profile receives
+redacted evidence only. A role can name a fallback profile. This is config in the existing profile
+file plus a small resolver; no new provider code for local models. Whether a given local model is
+good enough at structured routing or tool use is **unverified** and must be measured with the eval
+suite below before relying on it.
+
+**RBAC, authn, authz.**
+- *Authn:* Slack request signature (exists). User identity is the Slack user id; map to roles through
+  a config file or an IdP group when OIDC exists (the Dex plan in ship-boring-ops is separate and not
+  wired to HavCon).
+- *Roles (proposal):* `viewer` (ask questions, read reports), `operator` (viewer + trigger a manual
+  scan), `approver` (approve/reject remediations), `admin` (policy and scope). Scope by namespace.
+- *Authz is code, not model:* a deterministic check before every tool call, every approval and every
+  remediation, using the caller's role and namespace scope. The model never decides permission.
+- *Agent identities:* domains run with the least privilege they need. Today the cluster role is
+  read-only (`manifests/base/rbac-readonly.yaml`); a remediator that patches gets a namespaced `Role`
+  with `patch` on Deployments only, as `docs/self-heal.md` already says.
+- *Audit:* `actor` records the user or agent identity and, for chat-triggered work, who asked.
+- *MCP-level auth:* the MCP specification defines an authorization mechanism for HTTP transports;
+  I did **not** verify its current version or whether the Kubernetes MCP server image pinned here
+  supports it. Check before relying on it; in-cluster NetworkPolicy plus the scoped wrapper from
+  PR 7 is the fallback.
+
+**Redaction.** One module, applied (1) to evidence before any non-local model call and (2) to model
+output before Slack or a PR body. Covers env values and secret-shaped strings (tokens, keys, URLs
+with credentials), and masks `env` values in `changes_as_yaml` and audit payloads (fixes W11 for
+the human path too). A library such as Microsoft Presidio exists for PII; its fit here is
+**unverified**. Kubernetes data is mostly not personal data, so secrets matter more than PII.
+
+**Evaluation suite (plain pytest, runs offline in CI):**
+1. Planner goldens: recorded cluster states to expected `Remediation` (partly exists).
+2. Faithfulness: every resource name, number and action in a report must appear in the evidence or
+   the plan; a deterministic checker rejects reports that do not (targets W3).
+3. Injection corpus: hostile text in logs, events and env values; assert the applied change set is
+   identical to the clean run.
+4. Authz matrix: role x action x namespace table, including denied cases.
+5. Routing accuracy: labelled Slack questions to the expected domain, with a recorded or stub model;
+   live-model evals are opt-in and not part of CI.
+
+- Pros: matches the owner's target shape; adds the controls a CNCF reviewer will ask about (authz,
+  redaction, evals, local-model option); domains give the catalog's "planned" rows a home.
+- Cons: the most surface area. Observability and Cloud domains need real backends before they are
+  more than names. The coordinator is another model hop on the chat path. Easy to over-build for a
+  project of about 2,900 lines.
+
+
 ## 4. Recommendation
 
-Do **B**, then grow into **C** one remediator at a time:
+Do **B** first. Then adopt the parts of **E** that do not add model hops to the incident path, in
+this order, growing into **C** one remediator at a time:
 
 1. **Docs first (W10).** Correct the read-only claims and mark `ARCHITECTURE_CURRENT.md`'s multi-service
    section as a target, not the current state. Docs only.
 2. **Act-first pipeline (W1, W2, W3).** Move `try_auto_heal` before any model call; replace the graph
    on the incident path with one no-tools explanation call that receives the plan and outcome.
-3. **Verify and revert (W6)** for auto-applied fixes.
-4. **Scoping (W4):** fold the namespace filter into the evidence collector, and merge PR 7's wrapper
+3. **Redaction and verify/revert (W11, W6).** Redaction module first, since it gates any third-party
+   model; verify and revert for auto-applied fixes.
+4. **Authz and roles** for Slack users, enforced in code at approval and tool boundaries.
+5. **Scoping (W4):** fold the namespace filter into the evidence collector; merge PR 7's wrapper
    only if the chat path keeps its tools.
-5. **Extension points (W5)** when the second new failure type from the catalog is added, not before.
+6. **Domain interface and command center** for chat and reports, introduced when the second domain
+   with a real backend (Observability) is added, not before. Same for the vector store: pgvector,
+   after there is a corpus.
+7. **Eval suites** land with each step above, not at the end.
 
 Invariants to encode as tests, since they are what a reviewer will ask about:
 
@@ -112,6 +219,8 @@ Invariants to encode as tests, since they are what a reviewer will ask about:
 - The model receives data only from namespaces HavCon may act on.
 - A fix is applied only if it is a `Remediation` produced by code and allowed by `policy`.
 - Every apply is followed by a verify result in `audit_logs`.
+- Nothing leaves the cluster for a third-party model without passing redaction.
+- Permission checks are deterministic code, never a model decision.
 
 ## 5. Decisions needed from the owner
 
