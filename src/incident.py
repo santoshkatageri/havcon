@@ -89,7 +89,7 @@ async def conclude(a: Acted, cluster, llm=None) -> dict[str, Any]:
         if wait <= 0:
             verify = "not_verified"
         else:
-            result = await wait_healthy(cluster, ns, workload, a.generation_before, wait, settings.havcon_verify_poll_seconds)
+            result = await wait_healthy(cluster, ns, workload, a.generation_before, wait, settings.havcon_verify_poll_seconds, settings.havcon_verify_stable_seconds)
             if result.healthy:
                 verify, time_to_healthy = "healthy", round(result.seconds, 1)
             elif a.heal.revert is None:

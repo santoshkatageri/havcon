@@ -70,11 +70,23 @@ def _plan_view(remediation) -> dict[str, Any]:
     return {**remediation.to_dict(), "changes": redact_changes(remediation.changes)}
 
 
+_NEXT = {
+    "unhealthy_reverted": " The change was reverted; check the workload (pods from the failed rollout may still be crash-looping) and fix the cause manually.",
+    "unhealthy_revert_failed": " The revert failed; restore the previous spec manually.",
+    "unhealthy_not_reverted": " Revert the GitOps commit or fix the cause.",
+    "not_verified": " The fix was not verified; check the workload.",
+}
+
+
+def _next_step(verify: str) -> str:
+    return _NEXT.get(verify, "")
+
+
 def offline_report(incident, remediation, outcome: dict[str, Any], evidence: dict[str, Any]) -> str:
     cause = remediation.cause or classify_logs(evidence["log_tail"])[0]
     return (
         f"{incident.reason} on {incident.namespace}/{incident.workload}. Cause: {cause}. "
-        f"Plan: {remediation.summary} Path: {outcome['path']}. Verification: {outcome['verify']}."
+        f"Plan: {remediation.summary} Path: {outcome['path']}. Verification: {outcome['verify']}.{_next_step(outcome['verify'])}"
     )
 
 

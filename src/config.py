@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     # does not, the change is reverted. 0 = do not verify (the outcome is recorded as not_verified).
     havcon_verify_wait_seconds: float = 600.0
     havcon_verify_poll_seconds: float = 10.0
+    # The workload must stay healthy, with no new restarts, this long before the fix counts as verified.
+    havcon_verify_stable_seconds: float = 60.0
     # Upper bound on the single, tool-free LLM call that writes the incident report.
     havcon_report_timeout_seconds: float = 60.0
 

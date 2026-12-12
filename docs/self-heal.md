@@ -30,7 +30,9 @@ Every auto-apply writes an `auto_applied` audit row (who, what, via which path) 
 act      the fix is decided by code (src/remediation.py) and applied or queued; no model is called
 verify   auto-applied fixes only: wait up to HAVCON_VERIFY_WAIT_SECONDS (default 600) for a NEW rollout
          (Deployment generation moved on) that is complete, with every pod Running, ready and free of a
-         failure reason. A pod that is merely Running between crashes does not count.
+         failure reason, and that stays so with no new container restarts for HAVCON_VERIFY_STABLE_SECONDS
+         (default 60). A pod that is merely Running between crashes does not count, and neither does a
+         container without a readiness probe that is "ready" only until it runs out of memory.
 revert   not healthy in time and the fix was a direct patch: patch back the exact previous values
          (src/remediation.py:inverse_changes). A GitOps commit is not reverted automatically.
 record   one audit row `incident_outcome` per incident: type, remediator + version, redacted plan, path

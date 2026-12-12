@@ -103,6 +103,7 @@ def fast_verify(monkeypatch):
     monkeypatch.setattr(settings, "havcon_prod", 0)
     monkeypatch.setattr(settings, "havcon_verify_wait_seconds", 2.0)
     monkeypatch.setattr(settings, "havcon_verify_poll_seconds", 0.01)
+    monkeypatch.setattr(settings, "havcon_verify_stable_seconds", 0)
     monkeypatch.setattr(settings, "slack_bot_token", "")
 
 
@@ -327,3 +328,38 @@ def test_docs_do_not_claim_havcon_never_writes_to_the_cluster():
         text = (root / name).read_text()
         for phrase in banned:
             assert phrase not in text, f"{name}: {phrase!r}"
+
+
+@pytest.mark.asyncio
+async def test_a_pod_that_is_ready_then_crashes_again_is_not_verified():
+    """Without a readiness probe a container is ready the moment it starts, even if it runs out
+    of memory seconds later: healthy must hold, with no new restarts, for the stable window."""
+    cluster = StatefulCluster(heals=False)
+    cluster.generation, cluster.complete = 2, True
+    restarts = {"n": 5}
+    base = cluster.list_pods
+
+    def flapping(namespace=None):
+        restarts["n"] += 1  # looks ready every time we look, but it restarted since the last look
+        mine = PodRecord(NS, "p", WL, "Running", "", [ContainerStatusRecord(WL, restarts["n"], "Running", ready=True)])
+        return [mine]
+
+    cluster.list_pods = flapping
+    result = await wait_healthy(cluster, NS, WL, 1, wait=0.4, poll=0.02, stable=0.1)
+    assert not result.healthy
+    cluster.list_pods = base
+
+
+@pytest.mark.asyncio
+async def test_stable_healthy_pod_is_verified_after_the_window():
+    cluster = StatefulCluster()
+    cluster.generation, cluster.healthy = 2, True
+    result = await wait_healthy(cluster, NS, WL, 1, wait=1, poll=0.02, stable=0.1)
+    assert result.healthy
+
+
+def test_no_cost_change_is_not_printed_as_negative_zero():
+    from src.workflows.crash_triage import build_approval_slack_blocks
+
+    p = {"namespace": "n", "deployment_name": "d", "estimated_monthly_savings": -0.0, "remediation": {}}
+    assert "-0.00" not in str(build_approval_slack_blocks(1, p))

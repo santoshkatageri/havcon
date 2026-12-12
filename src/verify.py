@@ -30,13 +30,31 @@ def workload_healthy(cluster, namespace: str, workload: str, generation_before: 
     )
 
 
-async def wait_healthy(cluster, namespace: str, workload: str, generation_before: int, wait: float, poll: float) -> VerifyResult:
+def _restarts(cluster, namespace: str, workload: str) -> int:
+    return sum(cs.restart_count for p in cluster.list_pods(namespace=namespace) if p.workload == workload for cs in p.container_statuses)
+
+
+async def wait_healthy(cluster, namespace: str, workload: str, generation_before: int, wait: float, poll: float, stable: float = 0.0) -> VerifyResult:
+    """Healthy only once the workload has stayed healthy, with no new container restarts, for
+    ``stable`` seconds: a container without a readiness probe is "ready" the moment it starts,
+    including one that runs out of memory a few seconds later. The healthy time reported is when
+    that stable stretch began."""
     start = time.monotonic()
+    since: float | None = None
+    baseline = 0
     while True:
+        now = time.monotonic()
         try:
             if workload_healthy(cluster, namespace, workload, generation_before):
-                return VerifyResult(True, time.monotonic() - start)
+                restarts = _restarts(cluster, namespace, workload)
+                if since is None or restarts > baseline:
+                    since, baseline = now, restarts
+                if now - since >= stable:
+                    return VerifyResult(True, since - start)
+            else:
+                since = None
         except Exception as exc:  # a failed read is "not yet healthy", not a crash of the whole pass
+            since = None
             logger.warning("health check of %s/%s failed: %s", namespace, workload, exc)
         remaining = wait - (time.monotonic() - start)
         if remaining <= 0:

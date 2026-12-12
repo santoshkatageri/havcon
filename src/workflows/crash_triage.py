@@ -6,7 +6,7 @@ from typing import Any
 def build_approval_slack_blocks(msg_id: int, proposal: dict[str, Any], auto_applied: str | None = None) -> list[dict[str, Any]]:
     rem = proposal.get("remediation") or {}
     savings = proposal["estimated_monthly_savings"]
-    impact = f"saves `${savings:.2f}/mo`" if savings >= 0 else f"costs `+${-savings:.2f}/mo`"
+    impact = f"saves `${savings:.2f}/mo`" if savings > 0 else f"costs `+${-savings:.2f}/mo`" if savings < 0 else "none"
     proposed = rem.get("summary") or "No automatic fix available."
     patch = proposal.get("proposed_yaml_patch")
     body = (
