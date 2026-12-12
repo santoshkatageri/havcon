@@ -80,11 +80,11 @@ spec:
                 secretKeyRef:
                   name: havcon-secrets
                   key: GITHUB_TOKEN
-            - name: OPENAI_API_KEY
+            - name: LLM_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: havcon-secrets
-                  key: OPENAI_API_KEY
+                  key: LLM_API_KEY
                   optional: true
           readinessProbe:
             httpGet:

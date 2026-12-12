@@ -107,7 +107,7 @@ kubectl -n havcon create secret generic havcon-secrets \
   --from-literal=SLACK_BOT_TOKEN="<slack-bot-token>" \
   --from-literal=SLACK_SIGNING_SECRET="<slack-signing-secret>" \
   --from-literal=GITHUB_TOKEN="<github-token>" \
-  --from-literal=OPENAI_API_KEY="<openai-key>"
+  --from-literal=LLM_API_KEY="<llm-api-key>"
 
 # GITHUB_REPO and GITHUB_ENV_DIR are non-secret and come from each overlay ConfigMap.
 ```
@@ -148,8 +148,9 @@ Signature verification rules:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | empty | If set, uses ChatOpenAI; else offline model |
-| `OPENAI_MODEL` | `gpt-4o` | OpenAI model name |
+| `LLM_API_KEY` | empty | If set, calls the OpenAI-compatible endpoint below; else offline model |
+| `LLM_BASE_URL` | `https://api.ai.kodekloud.com/v1` | OpenAI-compatible API base URL |
+| `LLM_MODEL` | `qwen/qwen3.8-flash` | Model id as the endpoint names it |
 | `HAVCON_CLUSTER` | `simulated` | `simulated` or `kubernetes` |
 | `HAVCON_COST` | `simulated` | `simulated` or `opencost` |
 | `HAVCON_STORE` | `auto` | `auto`, `postgres`, `memory` |
