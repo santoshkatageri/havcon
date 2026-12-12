@@ -172,6 +172,17 @@ class KubernetesClusterProvider(ClusterProvider):
             return tracking.split(":", 1)[0]
         return (meta.labels or {}).get("argocd.argoproj.io/instance")
 
+    def rollout_status(self, namespace: str, name: str) -> tuple[int, bool]:
+        d = self.apps.read_namespaced_deployment(name=name, namespace=namespace)
+        want, st = d.spec.replicas or 0, d.status
+        complete = (
+            (st.observed_generation or 0) >= (d.metadata.generation or 0)
+            and (st.updated_replicas or 0) == want
+            and (st.ready_replicas or 0) == want
+            and (st.replicas or 0) == want  # no old-revision pods left
+        )
+        return d.metadata.generation or 0, complete
+
     def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
         from src.remediation import apply_container_changes
 

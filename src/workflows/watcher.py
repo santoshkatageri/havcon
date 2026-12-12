@@ -6,16 +6,13 @@ import logging
 from dataclasses import dataclass
 
 from src import policy
-from src.agents.supervisor import build_havcon_graph
-from src.autoheal import try_auto_heal
 from src.config import settings
 from src.db import count_recent_audit
-from src.diagnosis import canonical_reason, pick_reason
-from src.mcp_client import load_cluster_tools
-from src.notify import post_proposal
+from src.diagnosis import pod_reason
+from src.incident import act, conclude
+from src.notify import post_followup, post_proposal
 from src.providers.factory import get_cluster_provider
 from src.store import get_store
-from src.workflows.crash_triage import build_approval_slack_blocks, handle_pod_crash_event
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +24,6 @@ class CrashIncident:
     workload: str
     reason: str
     container: str = ""
-
-
-READINESS_GRACE_SECONDS = 180
 
 
 class CrashWatcher:
@@ -44,13 +38,7 @@ class CrashWatcher:
         for pod in self.cluster_provider.list_pods(namespace="all"):
             if watched and pod.namespace not in watched:
                 continue
-            reasons = [cs.reason for cs in pod.container_statuses if cs.reason]
-            not_ready = (
-                pod.phase == "Running"
-                and pod.age_seconds > READINESS_GRACE_SECONDS
-                and any(not cs.ready for cs in pod.container_statuses)
-            )
-            reason = canonical_reason(pick_reason(pod.reason, reasons, ready_failing=not_ready))
+            reason = pod_reason(pod)
             if not reason:
                 continue
             container = next((cs.name for cs in pod.container_statuses if cs.reason == reason or not cs.ready), "")
@@ -76,36 +64,47 @@ class CrashWatcher:
         ]
 
 
-async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None) -> list[dict]:
+async def run_watcher_once(watcher: CrashWatcher | None = None, llm=None) -> list[dict]:
+    """Detect, decide and act on every new incident, then verify and report.
+
+    No model is called until each fix has been decided, applied (or queued for approval) and
+    announced. The verify waits of all applied fixes run concurrently.
+    """
     watcher = watcher or CrashWatcher()
     incidents = watcher.filter_new_incidents(watcher.scan_once())
     if not incidents:
         return []
 
-    if graph is None:
-        k8s_tools, opencost_tools = await load_cluster_tools()
-        graph = build_havcon_graph(k8s_tools=k8s_tools, opencost_tools=opencost_tools)
-
-    outcomes = []
+    cluster = watcher.cluster_provider
+    acted = []
     for incident in incidents:
-        outcome = await handle_pod_crash_event(
-            graph=graph,
-            namespace=incident.namespace,
-            pod_name=incident.pod_name,
-            deployment_name=incident.workload,
-            reason=incident.reason,
-            container=incident.container,
-        )
-        applied, note = try_auto_heal(outcome["proposal"], outcome["pgmq_msg_id"], watcher.cluster_provider)
-        if applied:
-            outcome["slack_blocks"] = build_approval_slack_blocks(outcome["pgmq_msg_id"], outcome["proposal"], auto_applied=note)
-        outcome["auto_healed"] = applied
-        outcome["policy_note"] = note
-        post_proposal(
-            outcome["slack_blocks"],
+        a = act(incident, cluster)
+        applied = a.heal.applied
+        ts = post_proposal(
+            a.slack_blocks,
             f"Havcon: {incident.reason} on {incident.namespace}/{incident.workload}" + (" (auto-healed)" if applied else ""),
         )
-        outcomes.append({"incident": incident, "outcome": outcome})
+        acted.append((a, ts))
+
+    concluded = await asyncio.gather(*(conclude(a, cluster, llm) for a, _ in acted))
+    outcomes = []
+    for (a, ts), result in zip(acted, concluded):
+        post_followup(f"Havcon report for {a.incident.namespace}/{a.incident.workload}: {result['report']}", ts)
+        outcomes.append(
+            {
+                "incident": a.incident,
+                "outcome": {
+                    "thread_id": a.thread_id,
+                    "pgmq_msg_id": a.msg_id,
+                    "proposal": a.proposal,
+                    "remediation": a.remediation,
+                    "slack_blocks": a.slack_blocks,
+                    "auto_healed": a.heal.applied,
+                    "policy_note": a.heal.note,
+                    **result,
+                },
+            }
+        )
     return outcomes
 
 
@@ -125,6 +124,8 @@ async def _run_cli_once():
         print(f"Queued proposal id: {outcome['pgmq_msg_id']}")
         print(f"Remediation: {outcome['remediation'].summary}")
         print(f"Auto-healed: {outcome['auto_healed']} ({outcome['policy_note']})")
+        print(f"Verify: {outcome['outcome']['verify']}")
+        print(f"Report: {outcome['report']}")
 
 
 def main():

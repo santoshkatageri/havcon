@@ -17,6 +17,8 @@ data:
   # Never accept unsigned Slack requests in-cluster.
   HAVCON_ALLOW_UNSIGNED: "0"
   WATCHER_COOLDOWN_SECONDS: "900"
+  # How long to wait for an auto-applied fix to make the workload healthy before reverting it (0 = do not verify).
+  HAVCON_VERIFY_WAIT_SECONDS: "600"
 
   # LLM: empty LLM_PROVIDER = offline model. Profiles come from the optional
   # havcon-llm-providers ConfigMap, keys from the optional havcon-llm-keys Secret.

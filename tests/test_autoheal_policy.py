@@ -47,7 +47,7 @@ def test_auto_heal_patches_non_argo_workload_and_audits(monkeypatch):
     monkeypatch.setattr(settings, "havcon_prod", 0)
     cluster = FakeCluster()
     proposal, msg_id = _proposal()
-    applied, note = try_auto_heal(proposal, msg_id, cluster)
+    applied, note, *_ = try_auto_heal(proposal, msg_id, cluster)
     assert applied and "direct API patch" in note
     assert cluster.patched == [("chaos", "ledger-worker", "ledger-worker", RESOURCES)]
     assert "auto_applied" in [e["action_type"] for e in get_store().list_audit_events()]
@@ -80,7 +80,7 @@ def test_argo_managed_workload_is_not_patched_directly(monkeypatch):
     monkeypatch.setattr(settings, "havcon_gitops_push", 0)
     cluster = FakeCluster()
     cluster.argo = "my-app"
-    applied, note = try_auto_heal(*_proposal(), cluster)
+    applied, note, *_ = try_auto_heal(*_proposal(), cluster)
     assert not applied and "Argo CD app 'my-app'" in note
     assert cluster.patched == []
 
@@ -103,7 +103,7 @@ def test_argo_managed_workload_is_fixed_through_git(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "havcon_gitops_local_dir", str(work))
     cluster = FakeCluster()
     cluster.argo = "my-app"
-    applied, note = try_auto_heal(*_proposal(), cluster)
+    applied, note, *_ = try_auto_heal(*_proposal(), cluster)
 
     assert applied and "git commit" in note
     assert cluster.patched == []  # no direct patch that Argo would revert

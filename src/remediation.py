@@ -50,6 +50,9 @@ class Remediation:
 
 ROLLBACK_KEYS = ("image", "command", "args", "env", "envFrom")
 
+# Bump when planning logic changes, so outcome records can be compared per remediator version.
+REMEDIATOR_VERSION = "1"
+
 
 # ---------------------------------------------------------------- quantities
 def parse_mem_mib(value: str | None) -> int:
@@ -207,11 +210,27 @@ def apply_container_changes(container: dict, changes: dict) -> dict:
 def _deep_merge(base: dict, extra: dict) -> dict:
     merged = copy.deepcopy(base)
     for k, v in extra.items():
-        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+        if v is None:  # None removes the key at any depth, as in _merge_into
+            merged.pop(k, None)
+        elif isinstance(v, dict) and isinstance(merged.get(k), dict):
             merged[k] = _deep_merge(merged[k], v)
         else:
             merged[k] = copy.deepcopy(v)
     return merged
+
+
+def inverse_changes(before: dict, changes: dict) -> dict:
+    """The change set that undoes ``changes`` on a container that looked like ``before``:
+    ``apply_container_changes(apply_container_changes(before, changes), inverse) == before``.
+    Keys that did not exist before map to None (removed)."""
+    inverse: dict[str, Any] = {}
+    for key, value in changes.items():
+        old = before.get(key)
+        if isinstance(value, dict) and isinstance(old, dict):
+            inverse[key] = inverse_changes(old, value)
+        else:
+            inverse[key] = copy.deepcopy(old)  # None when absent: removes the key
+    return inverse
 
 
 def changes_as_yaml(changes: dict) -> str:

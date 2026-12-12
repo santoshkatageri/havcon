@@ -22,7 +22,33 @@ Auto-apply is also refused for:
 - a workload that already had an auto-apply within the last hour (`HAVCON_AUTOHEAL_MAX_PER_HOUR`,
   default 1); the proposal then waits for a human.
 
-Every auto-apply writes an `auto_applied` audit row (who, what, via which path).
+Every auto-apply writes an `auto_applied` audit row (who, what, via which path) and, later, an `incident_outcome` row.
+
+## After a fix is applied: verify, revert, record, report
+
+```text
+act      the fix is decided by code (src/remediation.py) and applied or queued; no model is called
+verify   auto-applied fixes only: wait up to HAVCON_VERIFY_WAIT_SECONDS (default 600) for a NEW rollout
+         (Deployment generation moved on) that is complete, with every pod Running, ready and free of a
+         failure reason. A pod that is merely Running between crashes does not count.
+revert   not healthy in time and the fix was a direct patch: patch back the exact previous values
+         (src/remediation.py:inverse_changes). A GitOps commit is not reverted automatically.
+record   one audit row `incident_outcome` per incident: type, remediator + version, redacted plan, path
+         (auto | gitops | approval | manual), verify result (healthy | unhealthy_reverted |
+         unhealthy_revert_failed | unhealthy_not_reverted | not_verified | not_applicable),
+         time to healthy, human action (`pending` on the approval path; the answer is the later
+         approved/rejected row with the same thread_id)
+report   one LLM call with no tools. Input: this workload's pod status, warning events and log tail, plus
+         the plan and the outcome. Output is posted as a Slack thread reply and is never parsed into an
+         action. No LLM configured, or the call fails or times out (HAVCON_REPORT_TIMEOUT_SECONDS): a
+         deterministic report is posted instead.
+```
+
+`HAVCON_VERIFY_WAIT_SECONDS=0` skips verification and records `not_verified`. Verification blocks the
+watcher run, so the CronJob deadline is 900 s and detection is paused (concurrencyPolicy `Forbid`) while a
+fix is being verified. Secrets: env values and command/args are masked in audit rows, the Slack YAML and
+the model input, and secret-shaped strings in logs and model output are masked on a best-effort basis
+(`src/redact.py`); this is not a complete data-loss-prevention layer.
 
 ## How a fix lands
 

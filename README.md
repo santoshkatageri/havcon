@@ -10,7 +10,7 @@ It keeps the LangGraph supervisor/specialist architecture and can run in two mod
 
 | Component | Simulated default | Real backend option |
 |---|---|---|
-| Cluster data | Fixed realistic fixture set | Kubernetes read-only API client |
+| Cluster data | Fixed realistic fixture set | Kubernetes API client (reads; patches a Deployment only in auto-approve mode, see [self-heal](docs/self-heal.md)) |
 | Cost data | Derived from simulated cluster (hourly×730=monthly) | OpenCost API/MCP |
 | LLM | Deterministic offline model | Selected provider profile (OpenAI-compatible or Anthropic) |
 | Store | In-process memory audit+queue | PostgreSQL (`pgmq` queue + audit table) |
