@@ -132,8 +132,8 @@ CommandCenter: route(question, user) -> Domain   # deterministic (slash command 
 
 **Vector store.** Not needed for the incident path: classification and planning are deterministic.
 It would serve (a) runbook and past-incident retrieval to help the explanation or Slack answers,
-(b) similar-incident lookup. Today `incident_memory` is schema-only (`ROADMAP.md`, DK-5) and
-pgvector is already in the Postgres image the project uses. Compare:
+(b) similar-incident lookup. Docs mention an `incident_memory` table (`ROADMAP.md` DK-5), but **`sql/` contains no such table** today.
+pgvector is only installed as an extension by `scripts/setup_postgres.sh`. Compare:
 
 | Option | For | Against |
 |:--|:--|:--|
@@ -266,7 +266,8 @@ evidence gathering; they are never a hop on the incident path and never decide p
 4. **pgvector runbook and past-incident retrieval**, once there is a corpus.
 5. **The rest**, each item only on its own decision: section 6.1 items, in the owner's order.
 
-Evaluation suites arrive with each stage, not at the end.
+Evaluation suites arrive with each stage, not at the end. Learning from feedback (section 7) is
+staged inside this plan.
 
 ### 6.3 Named tools are unverified candidates
 
@@ -275,3 +276,107 @@ checked against primary documentation for licence, maintenance, fit or Kubernete
 is a dependency. Each must be evaluated before adoption; in-repo options exist for some (the existing
 provider profiles for model routing, pytest for evals, pgvector for retrieval). A CNCF submission
 should prefer fewer, well-understood dependencies.
+
+## 7. Learning from feedback ("agent training")
+
+Ask: HavCon should improve its deterministic fixes and resolutions over time.
+
+**Assessment.** "Training" the fix path would mean letting outcomes change what gets applied. That
+conflicts with the invariant that code, not a model, decides actions, and it would make behaviour
+unreviewable (a CNCF reviewer and an operator both need to say why a fix was applied). So the proposal
+is a **human-in-the-loop learning loop**: the system records outcomes and surfaces what is not working;
+people change the runbooks through reviewed PRs. Nothing self-modifies.
+
+### 7.1 Loop
+
+```text
+incident -> plan -> action -> verify -> outcome record (Postgres)
+                                   \-> human feedback in Slack (approve / reject / edit / reason)
+outcome records -> report: recurring "manual" cases, reverts, rejects, slow fixes
+report -> human picks one -> PR: new or tweaked remediator + regression test + golden case
+merged -> next releases are measured against the same metrics
+```
+
+### 7.2 What is stored
+
+Extends `audit_logs` (JSONB, append-only). Today it records `proposal_created`, `approved`, `rejected`,
+`auto_applied`, `auto_apply_failed`, `pr_opened`, `pr_failed`. Missing for learning: the verify result
+(needs step 3 of the plan, W6) and a final outcome. Proposed record per incident, as audit rows or one
+`incident_outcome` row:
+
+| Field | Source |
+|:--|:--|
+| detected reason, workload kind, namespace | detector |
+| remediator id and version, plan (change set, redacted) | decide |
+| path (auto / approved / manual) and time of each stage | act |
+| verify result: healthy, still failing, reverted; time to healthy | verify (new) |
+| human action: approve, reject, edit; reason code | Slack |
+| explanation text id (not the text) | explain |
+
+Privacy: stored after the redaction module (W11), so env values, tokens and log content are masked or
+omitted; keep identifiers (namespace, workload, reason) but not raw logs. User identity is the Slack id
+already in `actor`. Retention is a setting; a deletion path by incident id is needed before any
+retrieval store exists.
+
+### 7.3 Feedback capture in Slack
+
+- Approve / Reject already exist (`slack_webhook.py`). Add a required **reason code** on Reject (wrong
+  fix, not an incident, too risky, already fixed) as a Slack select or modal; free text is optional
+  and redacted.
+- A "was this fix right?" pair of buttons on the follow-up explanation (auto-applied and approved
+  paths). Thumbs on the model's *explanation* are stored separately from feedback on the *fix*.
+- Feedback is advisory data. It never edits a runbook and never changes policy by itself.
+
+### 7.4 Is a runbook getting better? Metrics
+
+Per remediator version, per failure type: **fix rate** (verified healthy / attempts), **revert rate**
+(verify failed and reverted), **reject rate** (human rejected or edited), **manual rate** (no
+automatic plan), **MTTR** (detect to verified healthy), plus count of repeat incidents on the same
+workload inside a window. A runbook change is judged by these on the same failure type before and
+after, with a minimum sample size (not defined here; to be chosen once real volume is known). Metrics
+are SQL over the outcome records; no new service. Exporting them to Prometheus is optional and
+deferred.
+
+### 7.5 Promotion path (the only way behaviour changes)
+
+1. Report lists recurring `manual` cases, high revert or reject rates, slow MTTR.
+2. A human picks one and writes or tweaks a remediator.
+3. The PR must include a regression test and a **golden case** (recorded redacted cluster state to
+   expected plan) in the offline eval suite; the PR template asks for the before metrics.
+4. Review, merge, release. Auto-approve vs approval-required policy is unchanged by promotion.
+
+An optional assist: a model may draft the runbook PR from the report. A human still reviews it and
+the tests gate it.
+
+### 7.6 Retrieval of past incidents
+
+Optional, later (stage 4): pgvector over *resolved, redacted* incident summaries to enrich the
+explanation and Slack answers ("similar incident last week was fixed by raising memory"). Retrieval
+never selects or parameterises an action, and retrieved text is treated as untrusted prompt input.
+
+### 7.7 Fine-tuning or model training: probably not worth it
+
+- The fix path is code, so a tuned model cannot improve it.
+- What a tuned model would affect is wording of explanations, a low-value target versus the cost of
+  curating data, redaction guarantees for training data, hosting, and re-tuning on every model change.
+- Volume is likely too small; failure modes repeat and are better captured as code and tests.
+- Revisit only if the chat path shows a measurable routing or answer-quality gap in the eval suite
+  that prompts and retrieval cannot close. Not verified; judgement based on the architecture.
+
+### 7.8 Where it sits in the staging plan
+
+- Outcome and verify records, reason codes: **stage 1/2** (they depend on verify and redaction).
+- Metrics queries and the promotion-PR template: **stage 2**, plain SQL and docs.
+- pgvector retrieval: **stage 4**, as already planned.
+- Everything else (dashboards, model drafting of runbooks, fine-tuning): **stage 5**, on its own decision.
+
+### 7.9 Proposed v1 simplification (not confirmed)
+
+The owner shared a leaner "v1" diagram: a fast path with no LLM or RAG, an interactive path (Slack,
+auth/RBAC, redaction, command center), DevOps and FinOps active, Cloud and Observability deferred,
+and a single Postgres. **Status: proposed; the owner has not confirmed it as the v1 target.** Review
+notes so far: the fast path should call remediation code directly rather than through MCP (MCP adds a
+hop and a trust boundary for no gain on a path with no model); impersonate-user RBAC needs tight
+scoping (what identity the Kubernetes API sees, what is audited); and an Alertmanager trigger is
+unverified (I have not checked its webhook format or how it would replace the polling watcher).
+This direction matches options B and E and the staging plan above.
