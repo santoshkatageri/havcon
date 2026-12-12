@@ -14,6 +14,7 @@ import difflib
 import io
 import math
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,6 +46,9 @@ class Remediation:
             "changes": self.changes,
             "monthly_cost_delta_usd": round(self.monthly_cost_delta_usd, 2),
         }
+
+
+ROLLBACK_KEYS = ("image", "command", "args", "env", "envFrom")
 
 
 # ---------------------------------------------------------------- quantities
@@ -158,28 +162,32 @@ def _plan_unschedulable(incident, cluster, target: dict, name: str) -> Remediati
 def _plan_rollback(incident, cluster, target: dict, name: str, logs: str) -> Remediation:
     cause = {"ImagePullBackOff": "bad_image", "CreateContainerConfigError": "bad_container_config"}.get(incident.reason) or classify_logs(logs)[0]
     revisions = cluster.list_revisions(incident.namespace, incident.workload)
-    for rev in revisions[1:]:  # revisions[0] is the broken current rollout
-        old = next((c for c in rev["containers"] if c["name"] == name), None)
-        if old is None:
-            continue
-        changes = {}
-        for key in ("image", "command", "args", "env", "envFrom"):
-            if old.get(key) != target.get(key):
-                changes[key] = old.get(key)  # None deletes the key
-        if not changes:
-            continue
-        return Remediation(
-            "rollback",
-            f"Roll container '{name}' back to revision {rev['revision']} ({', '.join(sorted(changes))} differ from the failing rollout).",
-            cause,
-            name,
-            changes,
+    manual = lambda why: Remediation("manual", f"{incident.reason} ({cause}): {why}", cause, name)  # noqa: E731
+    if len(revisions) < 2:
+        return manual("there is no earlier revision to roll back to; fix the configuration or image manually.")
+
+    # Only a failure that starts right after a rollout is attributed to it. A crash loop in a
+    # long-running revision (dependency outage, bad data) is not fixed by rolling back.
+    current, previous = revisions[0], revisions[1]
+    age = time.time() - (current.get("created") or 0)
+    if not current.get("created") or age > settings.havcon_rollback_window_minutes * 60:
+        return manual(
+            f"the current revision was not rolled out in the last {settings.havcon_rollback_window_minutes} minutes, "
+            "so the failure is not attributed to a release; a rollback is not proposed."
         )
+
+    # Only the immediately previous revision: it is the one this rollout replaced. Older
+    # revisions are not known to have worked, and may be revisions that were already rolled back from.
+    old = next((c for c in previous["containers"] if c["name"] == name), None)
+    changes = {k: old.get(k) for k in ROLLBACK_KEYS if old and old.get(k) != target.get(k)}  # None deletes the key
+    if not changes:
+        return manual("the previous revision has the same spec; fix the configuration or image manually.")
     return Remediation(
-        "manual",
-        f"{incident.reason} ({cause}) and there is no earlier revision with a different spec to roll back to; fix the configuration or image manually.",
+        "rollback",
+        f"Roll container '{name}' back to revision {previous['revision']} ({', '.join(sorted(changes))} differ from the failing rollout).",
         cause,
         name,
+        changes,
     )
 
 

@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     # --- Remediation planning ---------------------------------------------
     havcon_max_memory_limit_mib: int = 4096
     havcon_memory_usd_per_gib_month: float = 3.0
+    havcon_rollback_window_minutes: int = 60  # only roll back a revision this recent
 
     # Dry-run: log the Slack message / PR diff instead of sending. Also implied
     # when the corresponding credentials are absent.

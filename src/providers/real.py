@@ -154,7 +154,7 @@ class KubernetesClusterProvider(ClusterProvider):
             if not any(o.kind == "Deployment" and o.name == name for o in rs.metadata.owner_references or []):
                 continue
             rev = int((rs.metadata.annotations or {}).get("deployment.kubernetes.io/revision", "0"))
-            revisions.append({"revision": rev, "containers": _containers_as_dicts(rs.spec.template.spec.containers)})
+            revisions.append({"revision": rev, "created": rs.metadata.creation_timestamp.timestamp() if rs.metadata.creation_timestamp else None, "containers": _containers_as_dicts(rs.spec.template.spec.containers)})
         return sorted(revisions, key=lambda r: r["revision"], reverse=True)
 
     def argo_app(self, namespace: str, name: str) -> str | None:
@@ -174,7 +174,12 @@ class KubernetesClusterProvider(ClusterProvider):
         for idx, c in enumerate(containers):
             if c["name"] == container:
                 new = apply_container_changes(c, changes)
-                ops = [{"op": "replace", "path": f"/spec/template/spec/containers/{idx}", "value": new}]
+                # The test op makes the API server reject the patch (409/422) if anyone changed the
+                # Deployment since we read it, so a concurrent edit is never overwritten.
+                ops = [
+                    {"op": "test", "path": "/metadata/resourceVersion", "value": d.metadata.resource_version},
+                    {"op": "replace", "path": f"/spec/template/spec/containers/{idx}", "value": new},
+                ]
                 self.apps.patch_namespaced_deployment(name=name, namespace=namespace, body=ops)
                 return
         raise ValueError(f"container {container} not found in {namespace}/{name}")
