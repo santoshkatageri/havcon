@@ -6,7 +6,7 @@ description: Use when a slice or self-heal fix has a SHA-matched RTIE PASS verdi
 # Stage 5: Ship — Pull Request & Prose Hygiene
 
 ## 1. RTIE Gate
-Refuse to open or update a PR unless the slice entry in `.havcon-worktrees/<repo>/registry.json` has `rtie_verdict.status == "PASS"` and `rtie_verdict.verified_head_sha == $(git rev-parse HEAD)`. A mismatch means new commits since review: return to Stage 4.
+Refuse to open or update a PR unless the slice entry in `.havcon-worktrees/<repo>/registry.json` has `rtie_verdict.status == "PASS"` and `rtie_verdict.verified_head_sha == $(git rev-parse HEAD)`. A mismatch means new commits since review: return to Stage 4. Check with `python -m factory.cli verify-ship-gate <slice>`; it exits non-zero on a missing or stale verdict or a dirty tree.
 
 ## 2. Prose Cleanup
 Before committing or opening a PR, rewrite commit messages, PR titles, PR bodies, and doc updates for a human engineer:
