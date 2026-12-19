@@ -3,7 +3,7 @@ name: 02-architecture
 description: Use after product alignment to define system boundaries, data models, component contracts, security key handling, and operational constraints in docs/02-architecture.md.
 ---
 
-# System Architecture Alignment
+# Stage 0: Align — System Architecture Alignment
 
 Create or update `docs/02-architecture.md` grounded in `docs/01-product.md`.
 

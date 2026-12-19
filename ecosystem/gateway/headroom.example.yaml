@@ -1,0 +1,51 @@
+# Headroom gateway: token-compression proxy plus multi-model routing.
+# Copy to headroom.yaml. Routing changes land by PR (/12-finops-rightsize, /14-rl-feedback-loop).
+# Keys come from env vars only; never commit secrets.
+
+listen: 127.0.0.1:8787
+
+compression:
+  enabled: true
+  tool_output:            # applied to large tool results before they reach the model
+    max_tokens: 2000
+    keep: [errors, stack_traces, failing_tests, counts]
+  diff:
+    skip_globs: ["*.lock", "**/fixtures/**", "**/goldens/**", "**/generated/**"]
+    context_lines: 3
+
+providers:
+  vertex-gemini:
+    type: vertex-ai
+    project_env: GCP_PROJECT
+    region: us-central1
+    model: gemini-PIN_MODEL_VERSION
+  anthropic:
+    type: anthropic
+    api_key_env: ANTHROPIC_API_KEY
+    model: claude-PIN_MODEL_VERSION
+  openai:
+    type: openai-compatible
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    model: gpt-PIN_MODEL_VERSION
+  local:
+    type: openai-compatible
+    base_url: http://localhost:11434/v1   # Ollama; vLLM default is :8000/v1
+    model: PIN_LOCAL_MODEL
+
+routing:
+  default: anthropic
+  rules:                  # first match wins
+    - match: {stage: [align, enforce]}
+      provider: anthropic
+    - match: {stage: build, slice_loc_lt: 150}
+      provider: vertex-gemini
+    - match: {stage: operate, task: log_summary}
+      provider: local
+    - match: {offline: true}
+      provider: local
+  fallback: [anthropic, openai, vertex-gemini, local]
+  bandit:                 # contextual bandit from /14-rl-feedback-loop; proposes rule changes by PR
+    enabled: false
+    context: [stage, slice_type, language, slice_loc]
+    exploration: 0.1
