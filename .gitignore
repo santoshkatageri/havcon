@@ -7,3 +7,6 @@ build/
 dist/
 *.egg-info/
 config/llm-providers.yaml
+
+# Dedicated Worktree Map (factory/worktree_map.py)
+.havcon-worktrees/
