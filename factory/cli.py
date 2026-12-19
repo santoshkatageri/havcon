@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from factory import rtie
-from factory.reward_memory import JsonRewardStore, top_lessons
+from factory import rtie, run
+from factory.overnight import parse_slices, run_overnight, select_queue
+from factory.reward_memory import JsonRewardStore, RewardStore, recommend_pair, top_lessons
+from factory.run import RunConfig, SliceSpec
 from factory.worktree_map import SliceRecord, WorkspaceSpec, WorktreeMap, WorktreeMapError
 
 
@@ -55,16 +59,8 @@ def cmd_status(args: argparse.Namespace, wm: WorktreeMap) -> int:
 
 
 def cmd_isolate(args: argparse.Namespace, wm: WorktreeMap) -> int:
-    path = wm.spec.root / args.slice
-    record = SliceRecord(slice_id=args.slice, branch=f"feat/{args.slice}", path=str(path),
-                         builder_harness=args.harness, owned_paths=args.owned)
-    wm.claim(record, allow_protected=args.allow_protected)
-    if not args.no_git:
-        try:
-            rtie.git(wm.spec.base_dir, "worktree", "add", str(path), "-b", record.branch, args.base)
-        except subprocess.CalledProcessError:
-            wm.release(record.slice_id)  # keep registry and git in step
-            raise
+    record = run.isolate(wm, args.slice, args.owned, args.harness, args.base, use_git=not args.no_git,
+                         allow_protected=args.allow_protected)
     lessons = [x.rule for x in top_lessons(JsonRewardStore(wm.spec), record.owned_paths)]
     text = "\n".join([f"claimed {record.slice_id} at {record.path}", *(f"  lesson: {x}" for x in lessons)])
     _emit(args, {**record.model_dump(mode="json"), "lessons": lessons}, text)
@@ -97,6 +93,39 @@ def cmd_gc(args: argparse.Namespace, wm: WorktreeMap) -> int:
     names = [r.slice_id for r in removed]
     _emit(args, {"removed": names}, f"gc: {', '.join(names) or 'nothing to collect'}")
     return 0
+
+
+def _config(args: argparse.Namespace, store: RewardStore, spec: SliceSpec) -> RunConfig:
+    pairs = [(b, e) for b in run.BUILDERS for e in run.REVIEWERS
+             if b != e and args.builder in (None, b) and args.enforcer in (None, e)]
+    builder, enforcer = recommend_pair(store.read(), pairs, context=spec.owned_paths[0].split("/")[0])
+    return RunConfig(builder=builder, enforcer=enforcer, test_cmd=shlex.split(args.test_cmd), base=args.base,
+                     dry_run=args.dry_run)
+
+
+def _slices(args: argparse.Namespace, wm: WorktreeMap) -> list[SliceSpec]:
+    return parse_slices((wm.spec.base_dir / args.slices).read_text())
+
+
+def cmd_run(args: argparse.Namespace, wm: WorktreeMap) -> int:
+    store = JsonRewardStore(wm.spec)
+    spec = next((s for s in _slices(args, wm) if s.slice_id == args.slice), None)
+    if spec is None:
+        raise WorktreeMapError(f"{args.slice} not found in {args.slices}")
+    out = run.run_slice(spec, wm, store, _config(args, store, spec))
+    _emit(args, asdict(out), f"{out.status} {out.slice_id} reward={out.reward:+.3f} ${out.usd:.2f} {out.pr_url or out.detail}")
+    return 0 if out.ok else 1
+
+
+def cmd_overnight(args: argparse.Namespace, wm: WorktreeMap) -> int:
+    store = JsonRewardStore(wm.spec)
+    queue = select_queue(_slices(args, wm), wm.read())
+    report = run_overnight(queue, lambda s: run.run_slice(s, wm, store, _config(args, store, s)),
+                           max_usd=args.max_usd, max_consecutive_failures=args.max_consecutive_failures)
+    lines = [f"overnight: {len(report.outcomes)} run, ${report.spent_usd:.2f} spent, halted: {report.halted or 'no'}"]
+    lines += [f"  {o.status:<8} {o.slice_id} {o.pr_url or o.detail}" for o in report.outcomes]
+    _emit(args, asdict(report), "\n".join(lines))
+    return 0 if report.halted is None and all(o.ok for o in report.outcomes) else 1
 
 
 def cmd_rl_report(args: argparse.Namespace, wm: WorktreeMap) -> int:
@@ -147,6 +176,22 @@ def build_parser() -> argparse.ArgumentParser:
     gc.add_argument("--no-gh", action="store_true", help="skip squash-merge detection via gh pr view")
     gc.set_defaults(func=cmd_gc)
 
+    for name, func, text in (("run", cmd_run, "drive one slice through stages 1-5 and 7"),
+                             ("overnight", cmd_overnight, "run queued disjoint slices unattended")):
+        cmd = sub.add_parser(name, help=text)
+        if name == "run":
+            cmd.add_argument("slice")
+        else:
+            cmd.add_argument("--max-usd", type=float, required=True)
+            cmd.add_argument("--max-consecutive-failures", type=int, default=1)
+        cmd.add_argument("--slices", default="docs/04-slices.md", help="relative to the main checkout")
+        cmd.add_argument("--builder", choices=sorted(run.BUILDERS), help="default: bandit recommendation")
+        cmd.add_argument("--enforcer", choices=sorted(run.REVIEWERS), help="default: bandit recommendation")
+        cmd.add_argument("--test-cmd", default="python -m pytest -q")
+        cmd.add_argument("--base", default="origin/main")
+        cmd.add_argument("--dry-run", action="store_true", help="stop at the ship gate: no push, no PR")
+        cmd.set_defaults(func=func)
+
     rl = sub.add_parser("rl-report", help="mean reward per harness pair and top lessons")
     rl.add_argument("--limit", type=int, default=5)
     rl.set_defaults(func=cmd_rl_report)
@@ -159,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         base_dir = (args.base_dir or _base_dir()).resolve()
         wm = WorktreeMap(WorkspaceSpec(repo=args.repo or base_dir.name, base_dir=base_dir))
         return int(args.func(args, wm))
-    except (WorktreeMapError, rtie.IntegrityGateError, ValueError) as exc:
+    except (WorktreeMapError, rtie.IntegrityGateError, ValueError, OSError) as exc:
         _emit(args, {"error": type(exc).__name__, "message": str(exc)}, f"error: {exc}")
         return 1
     except subprocess.CalledProcessError as exc:
