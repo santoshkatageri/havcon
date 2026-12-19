@@ -85,7 +85,8 @@ It prints detected incident(s), queued proposal ID(s), and Slack blocks.
 ### Approval Policy and Self-Heal
 
 * `HAVCON_PROD=1` requires explicit human approval via Slack or GitHub review for every fix.
-* Non-production environments (or when unset) apply bounded fixes automatically with a Postgres audit row, per-workload rate limits, and protected namespaces. See [docs/self-heal.md](docs/self-heal.md) and the [failure catalog](docs/failure-catalog.md).
+* Non-production environments (or when unset) apply bounded fixes automatically with a Postgres audit row, per-workload rate limits, and protected namespaces. See [docs/self-heal.md](docs/self-heal.md) and the [failure catalog](docs/failure-catalog.md), which also records what was verified with a live LLM and its known limits (latency, report text).
+* The LLM agent can read only the watched namespaces (`HAVCON_WATCH_NAMESPACES`; empty = every namespace except the protected ones), because tool output is sent to the LLM provider.
 
 ---
 
