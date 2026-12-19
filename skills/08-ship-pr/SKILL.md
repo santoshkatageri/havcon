@@ -1,12 +1,17 @@
 ---
 name: 08-ship-pr
-description: Use when code and evidence are ready to clean AI prose tells, open a focused Pull Request, and iterate on automated review findings until clean.
+description: Use when a vertical slice or self-heal fix is verified and ready to commit, clean up AI-generated prose, open a focused pull request with evidence, and resolve review comments.
 ---
 
-# Ship & Review Loop
+# Ship Pull Request & Prose Hygiene
 
-## Steps
-1. **Unslop:** Remove buzzwords, filler phrasing, and redundant narration from commit messages, PR title/body, comments, and docs.
-2. **Open PR:** Push branch and open a single-slice PR with `## Summary`, `## Slice / Issue`, and `## Evidence`.
-3. **Review Loop:** Address every valid CI failure and automated code review finding, re-run verification checks, and push updates until 0 unresolved actionable findings remain.
-4. **Human Gate:** Output the PR URL and test status. Never merge unless explicitly instructed.
+## 1. Inline Prose Cleanup (No Separate `/unslop` Skill Needed)
+Before committing or opening a PR, rewrite commit messages, PR titles, PR bodies, and doc updates for a human engineer:
+- Strip AI filler ("delve", "tapestry", "testament", "comprehensive", "seamlessly", "crucial", "it's important to note").
+- Lead with concrete facts: what changed, why, and the exact verification commands/results.
+- Keep commit messages imperative and scoped (`feat:`, `fix:`, `docs:`, `test:`).
+
+## 2. Open Focused PR with Evidence
+- Verify `git diff --stat` stays within the single vertical slice (~200–400 LoC excluding locks/fixtures/goldens).
+- Push branch and open PR via `gh pr create` attaching exact test/lint/build command outputs and before/after proof.
+- Resolve all CI and automated review findings. Never auto-merge `main` or `HAVCON_PROD=1` changes without explicit human approval.
