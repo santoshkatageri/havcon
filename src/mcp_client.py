@@ -6,6 +6,7 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from src.config import settings
 from src.providers.tools import get_local_provider_tools
+from src.scope import scope_tools
 
 logger = logging.getLogger(__name__)
 
@@ -44,4 +45,4 @@ async def load_cluster_tools():
     except Exception as exc:
         logger.warning("OpenCost MCP unavailable; using local cost tools fallback: %s", exc)
 
-    return k8s_tools, opencost_tools
+    return scope_tools(k8s_tools), scope_tools(opencost_tools)
