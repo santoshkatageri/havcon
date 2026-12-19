@@ -6,7 +6,7 @@ import fcntl
 import os
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -29,6 +29,27 @@ class OwnershipConflictError(WorktreeMapError):
 
 class ProtectedPathError(WorktreeMapError):
     """A claim touches a protected path without explicit permission."""
+
+
+@contextmanager
+def locked(lock_path: Path, mode: int) -> Iterator[None]:
+    """POSIX flock on `lock_path` (LOCK_SH or LOCK_EX), released on exit."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+") as lock:
+        fcntl.flock(lock.fileno(), mode)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def atomic_write(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
 
 
 def normalize_path(raw: str) -> str:
@@ -108,15 +129,8 @@ class WorktreeMap:
         self.registry_path = spec.root / "registry.json"
         self.lock_path = spec.root / "registry.lock"
 
-    @contextmanager
-    def _locked(self, mode: int) -> Iterator[None]:
-        self.spec.root.mkdir(parents=True, exist_ok=True)
-        with open(self.lock_path, "a+") as lock:
-            fcntl.flock(lock.fileno(), mode)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    def _locked(self, mode: int) -> AbstractContextManager[None]:
+        return locked(self.lock_path, mode)
 
     def _load(self) -> WorktreeRegistry:
         if not self.registry_path.exists():
@@ -133,12 +147,7 @@ class WorktreeMap:
         with self._locked(fcntl.LOCK_EX):
             registry = self._load()
             yield registry
-            fd, tmp = tempfile.mkstemp(dir=self.spec.root, prefix=".registry.", suffix=".tmp")
-            with os.fdopen(fd, "w") as fh:
-                fh.write(registry.model_dump_json(indent=2) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self.registry_path)
+            atomic_write(self.registry_path, registry.model_dump_json(indent=2) + "\n")
 
     def get(self, slice_id: str) -> SliceRecord:
         record = self.read().slices.get(slice_id)

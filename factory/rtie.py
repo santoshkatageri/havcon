@@ -80,6 +80,10 @@ def parse_unified_diff(text: str) -> list[DiffFile]:
     return files
 
 
+def count_changed_loc(diff_text: str) -> int:
+    return sum(d.changed_loc for d in parse_unified_diff(diff_text) if not _matches(d.path, LOC_EXEMPT_GLOBS))
+
+
 def scan_diff(
     diff_text: str,
     *,
@@ -89,10 +93,8 @@ def scan_diff(
 ) -> list[Finding]:
     """Deterministic GitOps-purity, scope, and size findings. Every finding is a BLOCKER."""
     findings: list[Finding] = []
-    total_loc = 0
     for diff in parse_unified_diff(diff_text):
         path = diff.path
-        total_loc += 0 if _matches(path, LOC_EXEMPT_GLOBS) else diff.changed_loc
         owned = owned_paths is not None and any(path_within(path, o) for o in owned_paths)
         if owned_paths is not None and not owned:
             findings.append(Finding(vector="scope", path=path, message="outside owned_paths"))
@@ -108,7 +110,7 @@ def scan_diff(
                 if match := pattern.search(line):
                     message = label.format(match.group(1))
                     findings.append(Finding(vector="gitops", path=path, line=line_no, message=message))
-    if total_loc > loc_cap:
+    if (total_loc := count_changed_loc(diff_text)) > loc_cap:
         findings.append(Finding(vector="scope", path="*", message=f"{total_loc} changed LoC exceeds cap {loc_cap}"))
     return findings
 
@@ -164,3 +166,24 @@ def assert_ship_allowed(worktrees: WorktreeMap, slice_id: str, current_head_sha:
             f"{slice_id}: HEAD {current_head_sha[:12]} != verified {verdict.verified_head_sha[:12]}; re-run Stage 4"
         )
     return verdict
+
+
+def enforce_static(
+    worktrees: WorktreeMap, slice_id: str, *, base: str = "origin/main", loc_cap: int = DEFAULT_LOC_CAP,
+    enforcer_harness: str = STATIC_ENFORCER, extra_findings: tuple[Finding, ...] = (),
+) -> RtieVerdict:
+    """Scan the slice branch and record the verdict; `extra_findings` come from adversarial review."""
+    record = worktrees.get(slice_id)
+    cwd = Path(record.path)
+    findings = scan_diff(branch_diff(cwd, base), loc_cap=loc_cap, owned_paths=record.owned_paths,
+                         protected_paths=worktrees.spec.protected_paths)
+    return write_verdict(worktrees, slice_id, head=head_sha(cwd), findings=[*findings, *extra_findings],
+                         enforcer_harness=enforcer_harness)
+
+
+def check_ship_gate(worktrees: WorktreeMap, slice_id: str) -> RtieVerdict:
+    """assert_ship_allowed against the worktree's HEAD, also refusing uncommitted changes."""
+    cwd = Path(worktrees.get(slice_id).path)
+    if git(cwd, "status", "--porcelain").strip():
+        raise IntegrityGateError(f"{slice_id}: uncommitted changes after RTIE")
+    return assert_ship_allowed(worktrees, slice_id, head_sha(cwd))

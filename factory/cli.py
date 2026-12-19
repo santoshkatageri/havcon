@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from factory import rtie
+from factory.reward_memory import JsonRewardStore, top_lessons
 from factory.worktree_map import SliceRecord, WorkspaceSpec, WorktreeMap, WorktreeMapError
 
 
@@ -24,11 +26,19 @@ def _emit(args: argparse.Namespace, payload: dict[str, Any], text: str) -> None:
     print(json.dumps(payload, indent=2, default=str) if args.json else text)
 
 
-def _is_merged(base: str, cwd: Path) -> Callable[[SliceRecord], bool]:
+def _is_merged(base: str, cwd: Path, use_gh: bool) -> Callable[[SliceRecord], bool]:
     def check(rec: SliceRecord) -> bool:  # needs a verdict: a fresh branch is trivially an ancestor of base
         v = rec.rtie_verdict
-        cmd = ["git", "merge-base", "--is-ancestor", v.verified_head_sha if v else "", base]
-        return v is not None and subprocess.run(cmd, cwd=cwd, capture_output=True, check=False).returncode == 0
+        if v is None:
+            return False
+        cmd = ["git", "merge-base", "--is-ancestor", v.verified_head_sha, base]
+        if subprocess.run(cmd, cwd=cwd, capture_output=True, check=False).returncode == 0:
+            return True
+        if not use_gh or rec.status not in ("enforced", "shipped"):
+            return False
+        gh = ["gh", "pr", "view", str(rec.pr_number or rec.branch), "--json", "state", "-q", ".state"]
+        result = subprocess.run(gh, cwd=cwd, capture_output=True, text=True, check=False)
+        return result.stdout.strip() == "MERGED"  # squash merges leave no ancestry to detect
 
     return check
 
@@ -55,17 +65,15 @@ def cmd_isolate(args: argparse.Namespace, wm: WorktreeMap) -> int:
         except subprocess.CalledProcessError:
             wm.release(record.slice_id)  # keep registry and git in step
             raise
-    _emit(args, record.model_dump(mode="json"), f"claimed {record.slice_id} at {path}")
+    lessons = [x.rule for x in top_lessons(JsonRewardStore(wm.spec), record.owned_paths)]
+    text = "\n".join([f"claimed {record.slice_id} at {record.path}", *(f"  lesson: {x}" for x in lessons)])
+    _emit(args, {**record.model_dump(mode="json"), "lessons": lessons}, text)
     return 0
 
 
 def cmd_enforce_static(args: argparse.Namespace, wm: WorktreeMap) -> int:
-    record = wm.get(args.slice)
-    cwd = Path(record.path)
-    findings = rtie.scan_diff(rtie.branch_diff(cwd, args.base), loc_cap=args.loc_cap,
-                              owned_paths=record.owned_paths, protected_paths=wm.spec.protected_paths)
-    verdict = rtie.write_verdict(wm, args.slice, head=rtie.head_sha(cwd), findings=findings,
-                                 enforcer_harness=args.enforcer)
+    verdict = rtie.enforce_static(wm, args.slice, base=args.base, loc_cap=args.loc_cap,
+                                  enforcer_harness=args.enforcer)
     lines = [f"{verdict.status} {args.slice}@{verdict.verified_head_sha[:12]} round {verdict.round}"]
     lines += [f"  [{f.vector}] {f.path}:{f.line or '-'} {f.message}" for f in verdict.findings]
     _emit(args, verdict.model_dump(mode="json"), "\n".join(lines))
@@ -73,17 +81,14 @@ def cmd_enforce_static(args: argparse.Namespace, wm: WorktreeMap) -> int:
 
 
 def cmd_verify_ship_gate(args: argparse.Namespace, wm: WorktreeMap) -> int:
-    cwd = Path(wm.get(args.slice).path)
-    if rtie.git(cwd, "status", "--porcelain").strip():
-        raise rtie.IntegrityGateError(f"{args.slice}: uncommitted changes after RTIE")
-    verdict = rtie.assert_ship_allowed(wm, args.slice, rtie.head_sha(cwd))
+    verdict = rtie.check_ship_gate(wm, args.slice)
     payload = {"slice": args.slice, "ship_allowed": True, **verdict.model_dump(mode="json")}
     _emit(args, payload, f"ship allowed: {args.slice}@{verdict.verified_head_sha[:12]}")
     return 0
 
 
 def cmd_gc(args: argparse.Namespace, wm: WorktreeMap) -> int:
-    removed = wm.gc(_is_merged(args.base, wm.spec.base_dir))
+    removed = wm.gc(_is_merged(args.base, wm.spec.base_dir, use_gh=bool(shutil.which("gh")) and not args.no_gh))
     if args.remove_worktrees:
         for rec in removed:
             if Path(rec.path).exists():
@@ -91,6 +96,20 @@ def cmd_gc(args: argparse.Namespace, wm: WorktreeMap) -> int:
         rtie.git(wm.spec.base_dir, "worktree", "prune")
     names = [r.slice_id for r in removed]
     _emit(args, {"removed": names}, f"gc: {', '.join(names) or 'nothing to collect'}")
+    return 0
+
+
+def cmd_rl_report(args: argparse.Namespace, wm: WorktreeMap) -> int:
+    memory = JsonRewardStore(wm.spec).read()
+    rewards: dict[str, list[float]] = {}
+    for t in memory.trajectories:
+        rewards.setdefault(f"{t.builder}->{t.enforcer}", []).append(t.reward)
+    pairs = {k: {"runs": len(v), "mean_reward": round(sum(v) / len(v), 4)} for k, v in sorted(rewards.items())}
+    lessons = sorted(memory.lessons, key=lambda x: (-x.hits, x.rule))[: args.limit]
+    lines = [f"{k}: {v['runs']} runs, mean reward {v['mean_reward']:+.3f}" for k, v in pairs.items()]
+    lines += [f"  lesson x{x.hits}: {x.rule} ({', '.join(x.owned_paths)})" for x in lessons]
+    _emit(args, {"pairs": pairs, "lessons": [x.model_dump(mode="json") for x in lessons]},
+          "\n".join(lines) or "no trajectories yet")
     return 0
 
 
@@ -125,7 +144,12 @@ def build_parser() -> argparse.ArgumentParser:
     gc = sub.add_parser("gc", help="move merged or abandoned slices into history")
     gc.add_argument("--base", default="origin/main")
     gc.add_argument("--remove-worktrees", action="store_true")
+    gc.add_argument("--no-gh", action="store_true", help="skip squash-merge detection via gh pr view")
     gc.set_defaults(func=cmd_gc)
+
+    rl = sub.add_parser("rl-report", help="mean reward per harness pair and top lessons")
+    rl.add_argument("--limit", type=int, default=5)
+    rl.set_defaults(func=cmd_rl_report)
     return parser
 
 
