@@ -2,11 +2,11 @@
 
 **State: planning only.** No builds, automatic schedule, spend or release have been authorized by this document. The source queue is [04-slices.md](04-slices.md). The first proposed batch contains only `replay`. The initial output is a tested local feature branch for review.
 
-## Division of work
+## Havcon must follow its own rules
 
-Claude Code owns the implementation and offline regression tests for each released slice. Codex CLI independently reviews the committed diff in read-only mode. The Havcon factory claims a worktree, commits, tests, records the review verdict against the commit and checks its shipping gate. A human decides whether to publish, merge and release the next item. No self-review or silent provider substitution.
+Havcon is the governed product for this queue. Use the trusted factory, AGENTS.md and skills from the reviewed base revision. A candidate branch cannot authorize itself, replace its own reviewer, relax its checks or change its queue. Keep governance changes in separate reviews. The same rules apply to fixes, retries and changes to the factory itself.
 
-This plan was checked against Havcon main at `6e45fae`. The local project launcher selects Claude Code and Codex CLI for the whole invocation. Its reverse pairing is outside this plan. The installed Codex CLI rejects the builder's older `--full-auto` flag. Codex's read-only review syntax is supported. Verify both accounts and quotas before each run. Authentication alone does not prove usable quota.
+Claude Code builds development slices. Codex CLI reviews independently in read-only mode. The local launcher selects this pair for the entire invocation. Confirm authentication and quota first. The installed Codex builder rejects the old `--full-auto` flag. Never reverse roles silently or substitute a static scan for independent review.
 
 ## Release order
 
@@ -46,10 +46,17 @@ Each row is a separate proposed invocation. Only a completed and merged prerequi
 - The launcher halts on the first failed outcome. Havcon permits at most two review rounds for a slice. Stop on missing verdict, unavailable reviewer, changed HEAD, out-of-scope diff, missing required evidence, authentication issues or ambiguous costs. Preserve the worktree for inspection. Do not clear claims automatically.
 - The budget is a threshold checked between slices. Only provider-reported cost is counted. Missing usage may appear as zero. One slice can exceed the threshold. Use provider-side spending limits and keep the first run supervised. Do not schedule unattended execution until limits are independently verified.
 
-## Evidence and handoff
+## Required gates for every Havcon change
 
-Record the slice ID, base and head commits, paths, diff size, builder and reviewer, offline tests, negative test, gate verdict, elapsed time, reported cost, missing usage, outcome and next owner. Store evidence outside the source tree. Never archive credentials, full prompts or raw customer logs.
+| Stage | Required proof before advancing |
+|---|---|
+| 0 · Align | Merge reviewed docs 00–04 first. Characterize the existing behavior before wrapping it. Release only an explicitly approved slice. |
+| 1 · Isolate | Fetch origin, check open PRs, verify the approved base SHA, and use the factory’s locked registry to claim disjoint paths in one worktree from origin/main. Keep main read-only. |
+| 2 · Build | Follow docs/03, delegate search and test writing when supported, stay inside owned paths and pin dependencies. Keep operational automation in the approved ops repository. |
+| 3 · Prove | Capture failing and passing evidence, diff stats and whitespace checks, lint, type checks, offline unit and mocked integration tests. Include headless Playwright proof for UI or API changes. Save logs under `.havcon-worktrees/havcon/.evidence/<slice>/`. Missing proof holds promotion. |
+| 4 · Enforce | A different harness reviews only the diff, registry entry, architecture, program design and evidence. Check GitOps, scope, security, tenant isolation, falsifiable tests and token hygiene. Prove mutations fail. Record the verdict against HEAD under lock. Escalate after two unsuccessful rounds. |
+| 5 · Ship | Require a clean worktree and independent PASS for the exact commit before opening or updating one focused PR. Run `python -m factory.cli verify-ship-gate replay` for the first slice. Include an Evidence section and verify required CI. No automatic merges. |
+| 6 · Operate | Verify the intended revision, identity and user journey. A failed check holds rollout and opens a separate governed remediation. Keep live changes behind human approval and GitOps. |
+| 7 · Learn | Record verified outcomes, retries, missing costs and scoped lessons under the customer policy. Confirm merge before resolving the claim or releasing successors. Learning cannot authorize changes. |
 
-In the slice worktree inspect `git diff --stat origin/main...HEAD`, `git diff --check origin/main...HEAD`, the named slice test, and the default suite. Run configured lint, typing and supervised browser checks where required. Mark excluded integration tests explicitly. From the Havcon base verify `python -m factory.cli verify-ship-gate replay` for the first slice. A failed or dirty gate stops publication. Retain the existing escalation rules.
-
-For the next cycle, reconcile the merged registry history or record a reviewed `done` status, then queue one successor in a reviewed change. The factory does not promote blocked slices itself. Infrastructure operations, the AWS game pilot, customer data migration, remote releases and policy edits remain separate workstreams.
+At baseline 6e45fae the built-in test command and ship check cover only part of this table. The operator must inspect the complete evidence and reviewer identity. If the slice changes the running factory or gate, verify from the trusted base outside the candidate checkout. Never treat a local verified status alone as permission to publish.
