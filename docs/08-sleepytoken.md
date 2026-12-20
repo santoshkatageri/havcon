@@ -34,7 +34,7 @@ Each row is a separate proposed invocation. Only a completed and merged prerequi
 ## Release and cost controls
 
 - After Stage 0 and explicit approval, merge a reviewed change setting only `replay` to `queued`. Confirm the local base and fetched origin/main match. Use the workspace launcher `./sleepytoken` without arguments. Expect exactly one eligible slice from the merged plan. Draft previews cannot authorize execution.
-- Verify both accounts, isolated credentials, external cost limits and a supervised first run. The manual form is `./sleepytoken --run <positive-USD-budget>`. The launcher's `overnight --dry-run` still spends tokens, edits and commits locally. It stops before push. The reported-cost threshold is checked between slices and can undercount or overshoot.
+- Verify both subscription accounts and isolated credentials before the supervised first run. Start with `./sleepytoken --run`. Claude Code uses its subscription quota, including the five-hour usage window. Stop when either provider reports a usage limit. Dry-run still invokes the harnesses and commits locally before the shipping gate.
 - Keep one slice eligible. Stop on the first failed outcome, missing evidence or uncertain costs. Preserve existing claims. Never bypass selection with a direct single-slice run. Keep privileged operations blocked while enforcement gaps remain.
 
 ## Required gates for every Havcon change
