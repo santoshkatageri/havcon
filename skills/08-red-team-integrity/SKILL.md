@@ -13,7 +13,7 @@ RTIE tries to break the slice. It does not fix code.
 
 ## Attack Vectors
 1. **GitOps Purity:** BLOCKER on imperative `kubectl apply|patch|delete`, `docker compose up`, `gcloud ... create|update|delete`, or `psql` writes in runtime code or scripts, and on floating refs (`@main`, `@master`, `:latest`, unpinned actions or images).
-   Require Terraform for all cloud resources. Never mutate resources with cloud CLIs. Only GitHub deployment workflows triggered by a reviewed merge to main may apply a saved Terraform plan in a protected production environment. Review the configuration before approval. Generate and apply the same plan in consecutive steps of that job.
+   Use Terraform for all cloud resources. Never mutate resources with cloud CLIs. Administrators may apply reviewed saved infrastructure plans, including state bootstrap. Automated releases require a reviewed merge to main and a protected GitHub production environment. Generate and apply the same saved plan in consecutive steps of that job.
 2. **Worktree & Scope:** HEAD lives in `.havcon-worktrees/<repo>/<slice>`; every changed path is inside `owned_paths`; no protected path touched without a claim; changed LoC ≤ ~400 excluding locks, fixtures, and goldens.
 3. **Security & Tenant Isolation:** KMS encrypt/decrypt binds tenant `aad`; outbound fetches pass SSRF guards (no private/link-local/metadata IPs); tenant tables enforce RLS; no raw secrets, tokens, or keys in diff or logs.
 4. **Test Falsifiability:** Reject tautological tests (asserting mocks against themselves, `assert True`, snapshot-of-output-as-oracle). Mutate one changed line per core function, rerun the suite, and require a failure.
