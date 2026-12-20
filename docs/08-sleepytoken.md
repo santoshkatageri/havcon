@@ -34,8 +34,10 @@ Each row is a separate proposed invocation. Only a completed and merged prerequi
 ## Release and cost controls
 
 - After Stage 0 and explicit approval, merge a reviewed change setting only `replay` to `queued`. Confirm the local base and fetched origin/main match. Use the workspace launcher `./sleepytoken` without arguments. Expect exactly one eligible slice from the merged plan. Draft previews cannot authorize execution.
-- Verify both subscription accounts and isolated credentials before the supervised first run. Start with `./sleepytoken --run`. Claude Code uses its subscription quota, including the five-hour usage window. Stop when either provider reports a usage limit. Dry-run still invokes the harnesses and commits locally before the shipping gate.
+- Verify both subscription accounts and isolated credentials before the supervised first run. Start with `./sleepytoken --run`. Claude Code uses its subscription quota, including the five-hour usage window. Confirm each harness uses its own signed-in subscription. Claude’s five-hour quota and Codex’s own limits are enforced separately by the providers. Stop on quota exhaustion, unknown billing mode or any switch to API billing. Dry-run still invokes the harnesses and commits locally before the shipping gate.
 - Keep one slice eligible. Stop on the first failed outcome, missing evidence or uncertain costs. Preserve existing claims. Never bypass selection with a direct single-slice run. Keep privileged operations blocked while enforcement gaps remain.
+
+For the explicitly authorized Codex-led batches, implement in the registered worktree and use a fresh read-only subagent for independent RTIE. Treat this pairing as a scoped exception to the different-harness rule. Keep each feature in a separate PR.
 
 ## Required gates for every Havcon change
 
