@@ -21,11 +21,12 @@ IMPERATIVE_COMMANDS = (
     (re.compile(rf"\bkubectl\s+{_FLAGS}(apply|edit|delete)\b"), "imperative kubectl {0}"),
     (re.compile(rf"\bdocker[\s-]compose\s+{_FLAGS}(up|exec)\b"), "imperative docker compose {0}"),
     (re.compile(r"\bgcloud\s+compute\s+(ssh)\b"), "imperative gcloud compute {0}"),
-    (re.compile(r"\b(?:gcloud|aws|az)\s+[^;&|\n]*?\b((?:add|remove|set)-iam-policy-binding|set-iam-policy|"
+    (re.compile(r"\b(?:gcloud|aws|az|gsutil|eksctl|bq)\s+(?!(?:config|account|configure) set )(?:[^;&|\n]*?\s)?((?:add|remove|set)-iam-policy-binding|set-iam-policy|"
                 r"create|update|delete|replace|deploy|enable|disable|destroy|patch|add|remove|set|put|attach|detach|"
-                r"start|stop|terminate|modify|grant|revoke|bind|unbind|scale|apply|upsert|assign|publish)\b"),
+                r"start|stop|terminate|modify|grant|revoke|bind|unbind|scale|apply|upsert|assign|publish|"
+                r"run-instances|rm|cp|mv|sync|mb|rb|reset|invoke|restore|reboot|load)\b"),
      "imperative cloud command {0}"),
-    (re.compile(rf"\bterraform\s+{_FLAGS}(apply|destroy|import|taint)\b"), "imperative terraform {0}"),
+    (re.compile(rf"\bterraform\s+{_FLAGS}(apply|destroy|import|taint|force-unlock|state\s+(?:rm|mv|push))\b"), "imperative terraform {0}"),
 )
 # Checked on added lines of workflows, Dockerfiles, compose files, and manifests.
 FLOATING_REFS = (
@@ -112,7 +113,7 @@ def _protected_apply(path: str, body: str) -> bool:
                 if command and (match := _PLAN.fullmatch(command.splitlines()[-1].strip())):
                     if not step.get("if") and not step.get("continue-on-error"):
                         plan = (match[1], step.get("working-directory"))
-                if re.search(r"\bterraform\s+apply\b", command):
+                if re.search(rf"\bterraform\s+{_FLAGS}apply\b", command):
                     apply = _APPLY.fullmatch(command)
                     if (job.get("environment") != "production" or not apply
                             or step.get("if") or step.get("continue-on-error")
@@ -150,7 +151,7 @@ def scan_diff(
             # Recheck existing apply steps when only the trigger or environment changes.
             body = git(cwd, "show", f"HEAD:{path}") if cwd else "\n".join(line for _, line in lines)
             protected = _protected_apply(path, body)
-            if cwd and not protected and re.search(r"\bterraform\s+apply\b", body):
+            if cwd and not protected and re.search(rf"\bterraform\s+{_FLAGS}apply\b", body):
                 findings.append(Finding(vector="gitops", path=path, message="unprotected Terraform deployment"))
         for line_no, line in lines:
             if line.lstrip().startswith(("#", "//", "--")):

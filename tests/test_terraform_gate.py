@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from factory.rtie import scan_diff
+from factory.rtie import git, scan_diff
 
 
 def diff(path: str, body: str) -> str:
@@ -12,16 +14,17 @@ def diff(path: str, body: str) -> str:
 @pytest.mark.parametrize("command", [
     "gcloud run services replace service.yaml", "gcloud --quiet services enable run.googleapis.com",
     "gcloud projects add-iam-policy-binding project", "gcloud run deploy app",
+    "aws ec2 run-instances", "gsutil rm gs://bucket/file", "terraform state rm resource",
     "aws s3api create-bucket", "az group delete", "terraform destroy",
     "terraform apply -input=false release.tfplan",
 ])
 def test_mutations_blocked(command: str) -> None:
-    assert scan_diff(diff("scripts/release.sh", command))
+    assert scan_diff(diff("scripts/release.sh", command))[0].message.startswith("imperative ")
 
 
 @pytest.mark.parametrize("command", [
     "gcloud run services describe app", "aws s3api list-buckets", "az group show",
-    "terraform plan -out=release.tfplan",
+    "terraform plan -out=release.tfplan", "gcloud config set project test",
 ])
 def test_checks_allowed(command: str) -> None:
     assert not scan_diff(diff("scripts/check.sh", command))
@@ -48,6 +51,9 @@ def test_deploy_allowed() -> None:
 
 
 @pytest.mark.parametrize(("old", "new"), [
+    ("branches: [main]", "branches: [main]\n    tags: ['*']"),
+    ("- run: |", "- continue-on-error: true\n        run: |"),
+    ("- run: terraform apply", "- working-directory: other\n        run: terraform apply"),
     ("push:", "pull_request:"), ("[main]", "[dev]"), ("production", "preview"),
     ("- run: terraform apply", "- run: touch release.tfplan\n      - run: terraform apply"),
     ("- run: terraform apply", "- if: always()\n        run: terraform apply"),
@@ -55,8 +61,19 @@ def test_deploy_allowed() -> None:
     ("release.tfplan\n      - run: terraform apply", "release.tfplan\n      - run: terraform destroy\n      - run: terraform apply"),
 ])
 def test_unsafe_deploy_blocked(old: str, new: str) -> None:
-    assert scan_diff(diff(PATH, WORKFLOW.replace(old, new)))
+    assert scan_diff(diff(PATH, WORKFLOW.replace(old, new)))[0].message == "imperative terraform apply"
 
 
 def test_apply_outside_deployment_blocked() -> None:
-    assert scan_diff(diff(".github/workflows/test.yml", WORKFLOW))
+    assert scan_diff(diff(".github/workflows/test.yml", WORKFLOW))[0].vector == "gitops"
+
+
+def test_changed_trigger_rechecks_existing_apply(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    workflow = tmp_path / PATH
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(WORKFLOW.replace("push:", "pull_request:"))
+    git(tmp_path, "add", PATH)
+    git(tmp_path, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "Fixture")
+    findings = scan_diff(diff(PATH, "  pull_request:"), cwd=tmp_path)
+    assert [finding.message for finding in findings] == ["unprotected Terraform deployment"]
