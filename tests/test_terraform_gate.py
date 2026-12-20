@@ -77,3 +77,13 @@ def test_changed_trigger_rechecks_existing_apply(tmp_path: Path) -> None:
     git(tmp_path, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "Fixture")
     findings = scan_diff(diff(PATH, "  pull_request:"), cwd=tmp_path)
     assert [finding.message for finding in findings] == ["unprotected Terraform deployment"]
+
+
+@pytest.mark.parametrize("step", [
+    "run: tofu apply -auto-approve",
+    'run: "$TF_BIN" apply release.tfplan',
+    "run: docker run hashicorp/terraform:1.9 apply release.tfplan",
+    "tf_actions_subcommand: apply",
+])
+def test_alternate_apply_forms_blocked(step: str) -> None:
+    assert scan_diff(diff(".github/workflows/ci.yml", step))[0].vector == "gitops"

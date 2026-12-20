@@ -16,6 +16,8 @@ DEFAULT_LOC_CAP = 400
 STATIC_ENFORCER = "havcon-static"
 
 _FLAGS = r"(?:-{1,2}[\w.-]+(?:[=\s]+[^-\s]\S*)?\s+)*"  # e.g. "-n prod ", "--context=x "
+_TF_BIN = r'(?:\b(?:terraform|tofu)(?::[\w.-]+)?|["\']?\$\{?\w+\}?["\']?)'
+_TF_APPLY = re.compile(rf"{_TF_BIN}\s+{_FLAGS}apply\b|tf_actions_subcommand:\s*['\"]?apply\b")
 # Checked on added lines of runtime files (everything except docs and tests).
 IMPERATIVE_COMMANDS = (
     (re.compile(rf"\bkubectl\s+{_FLAGS}(apply|edit|delete)\b"), "imperative kubectl {0}"),
@@ -26,7 +28,8 @@ IMPERATIVE_COMMANDS = (
                 r"start|stop|terminate|modify|grant|revoke|bind|unbind|scale|apply|upsert|assign|publish|"
                 r"run-instances|rm|cp|mv|sync|mb|rb|reset|invoke|restore|reboot|load)\b"),
      "imperative cloud command {0}"),
-    (re.compile(rf"\bterraform\s+{_FLAGS}(apply|destroy|import|taint|force-unlock|state\s+(?:rm|mv|push))\b"), "imperative terraform {0}"),
+    (re.compile(r"""tf_actions_subcommand:\s*['"]?(apply)\b"""), "imperative Terraform action {0}"),
+    (re.compile(rf"{_TF_BIN}\s+{_FLAGS}(apply|destroy|import|taint|force-unlock|state\s+(?:rm|mv|push))\b"), "imperative terraform {0}"),
 )
 # Checked on added lines of workflows, Dockerfiles, compose files, and manifests.
 FLOATING_REFS = (
@@ -113,7 +116,7 @@ def _protected_apply(path: str, body: str) -> bool:
                 if command and (match := _PLAN.fullmatch(command.splitlines()[-1].strip())):
                     if not step.get("if") and not step.get("continue-on-error"):
                         plan = (match[1], step.get("working-directory"))
-                if re.search(rf"\bterraform\s+{_FLAGS}apply\b", command):
+                if _TF_APPLY.search(command):
                     apply = _APPLY.fullmatch(command)
                     if (job.get("environment") != "production" or not apply
                             or step.get("if") or step.get("continue-on-error")
@@ -151,7 +154,7 @@ def scan_diff(
             # Recheck existing apply steps when only the trigger or environment changes.
             body = git(cwd, "show", f"HEAD:{path}") if cwd else "\n".join(line for _, line in lines)
             protected = _protected_apply(path, body)
-            if cwd and not protected and re.search(rf"\bterraform\s+{_FLAGS}apply\b", body):
+            if cwd and not protected and _TF_APPLY.search(body):
                 findings.append(Finding(vector="gitops", path=path, message="unprotected Terraform deployment"))
         for line_no, line in lines:
             if line.lstrip().startswith(("#", "//", "--")):
