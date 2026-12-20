@@ -1,12 +1,12 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. All start blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Isolate the first replay before considering any later work.
+Only these 14 Havcon core slices are in scope. The first supervised release queues replay alone. All other slices remain blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Isolate the first replay before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
 ### replay: Reproduce the parser failure sequence
 - owned_paths: factory/replay.py, tests/test_replay.py
-- status: blocked
+- status: queued
 - goal: Use docs/09-replay-cases.md to implement an offline characterization replay. Preserve four attempts with three failures and one no-change success. Verify repeat import adds zero, late B2 cannot supersede B3, a probe cannot replace B3, and conflicting B2 is rejected. Removing attempt from the key must break the test. No rewards, grants or actions. Run python -m pytest -q tests/test_replay.py.
 - Acceptance: `python -m pytest -q tests/test_replay.py`. Four attempts remain four after a second replay. A healthy HTTP response cannot erase the two access failures.
 
