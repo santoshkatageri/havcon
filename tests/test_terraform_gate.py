@@ -61,7 +61,7 @@ def test_deploy_allowed() -> None:
     ("release.tfplan\n      - run: terraform apply", "release.tfplan\n      - run: terraform destroy\n      - run: terraform apply"),
 ])
 def test_unsafe_deploy_blocked(old: str, new: str) -> None:
-    assert scan_diff(diff(PATH, WORKFLOW.replace(old, new)))[0].message == "imperative terraform apply"
+    assert scan_diff(diff(PATH, WORKFLOW.replace(old, new)))[-1].message == "imperative terraform apply"
 
 
 def test_apply_outside_deployment_blocked() -> None:
