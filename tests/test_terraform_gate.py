@@ -49,6 +49,8 @@ def test_deploy_allowed() -> None:
 
 @pytest.mark.parametrize(("old", "new"), [
     ("push:", "pull_request:"), ("[main]", "[dev]"), ("production", "preview"),
+    ("- run: terraform apply", "- run: touch release.tfplan\n      - run: terraform apply"),
+    ("- run: terraform apply", "- if: always()\n        run: terraform apply"),
     ("-out=release", "-out=other"), ("-input=false release", "-auto-approve release"),
     ("release.tfplan\n      - run: terraform apply", "release.tfplan\n      - run: terraform destroy\n      - run: terraform apply"),
 ])

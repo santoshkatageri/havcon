@@ -90,7 +90,7 @@ def count_changed_loc(diff_text: str) -> int:
     return sum(d.changed_loc for d in parse_unified_diff(diff_text) if not _matches(d.path, LOC_EXEMPT_GLOBS))
 
 
-_APPLY = re.compile(r"terraform apply -input=false ([\w-]+\.tfplan)")
+_APPLY = re.compile(r"terraform\s+apply -input=false ([\w-]+\.tfplan)")
 _PLAN = re.compile(r"terraform plan -input=false -out=([\w-]+\.tfplan)")
 
 
@@ -108,15 +108,16 @@ def _protected_apply(path: str, body: str) -> bool:
             plan = None
             for step in job.get("steps", []):
                 command = step.get("run", "").strip()
+                previous_plan, plan = plan, None
                 if command and (match := _PLAN.fullmatch(command.splitlines()[-1].strip())):
                     if not step.get("if") and not step.get("continue-on-error"):
                         plan = (match[1], step.get("working-directory"))
                 if re.search(r"\bterraform\s+apply\b", command):
                     apply = _APPLY.fullmatch(command)
                     if (job.get("environment") != "production" or not apply
-                            or plan != (apply[1], step.get("working-directory"))):
+                            or step.get("if") or step.get("continue-on-error")
+                            or previous_plan != (apply[1], step.get("working-directory"))):
                         return False
-                    plan = None
                     approved = True
         return approved
     except (yaml.YAMLError, KeyError, TypeError, AttributeError):
@@ -150,13 +151,13 @@ def scan_diff(
             body = git(cwd, "show", f"HEAD:{path}") if cwd else "\n".join(line for _, line in lines)
             protected = _protected_apply(path, body)
             if cwd and not protected and re.search(r"\bterraform\s+apply\b", body):
-                findings.append(Finding(vector="gitops", path=path, message="unprotected terraform apply"))
+                findings.append(Finding(vector="gitops", path=path, message="unprotected Terraform deployment"))
         for line_no, line in lines:
             if line.lstrip().startswith(("#", "//", "--")):
                 continue
             for pattern, label in rules:
                 if match := pattern.search(line):
-                    if protected and re.fullmatch(r"\s*(?:-\s+)?(?:run:\s+)?terraform apply -input=false [\w-]+\.tfplan\s*", line):
+                    if protected and _APPLY.fullmatch(line.strip().removeprefix("- ").removeprefix("run: ")):
                         continue
                     message = label.format(match.group(1))
                     findings.append(Finding(vector="gitops", path=path, line=line_no, message=message))
