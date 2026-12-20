@@ -20,7 +20,7 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 ### decision: Explain a release hold
 - owned_paths: src/services/release.py, tests/test_decision.py
 - depends_on: evidence
-- status: queued
+- status: blocked
 - goal: Implement evaluate with a fixed clock and evidence IDs. HOLD on missing, stale or mismatched evidence, failed release-identity access, or no-change evidence for a changed rollout. Only fresh matching revision, identity and user journey can yield REVIEW_READY. No approval or dispatch. Run python -m pytest -q tests/test_decision.py.
 - Acceptance: `python -m pytest -q tests/test_decision.py`. A stale probe, different revision or missing access evidence holds. A full valid set reaches human review only.
 
