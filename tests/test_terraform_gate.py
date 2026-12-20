@@ -76,7 +76,7 @@ def test_changed_trigger_rechecks_existing_apply(tmp_path: Path) -> None:
     git(tmp_path, "add", PATH)
     git(tmp_path, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "Fixture")
     findings = scan_diff(diff(PATH, "  pull_request:"), cwd=tmp_path)
-    assert [finding.message for finding in findings] == ["unprotected Terraform deployment"]
+    assert [finding.message for finding in findings] == ["unprotected IaC deployment"]
 
 
 @pytest.mark.parametrize("step", [
@@ -87,3 +87,28 @@ def test_changed_trigger_rechecks_existing_apply(tmp_path: Path) -> None:
 ])
 def test_alternate_apply_forms_blocked(step: str) -> None:
     assert scan_diff(diff(".github/workflows/ci.yml", step))[0].vector == "gitops"
+
+
+@pytest.mark.parametrize(("tool", "plan", "apply"), [
+    ("opentofu", "tofu plan -input=false -out=release.tfplan", "tofu apply -input=false release.tfplan"),
+    ("pulumi", "pulumi preview --save-plan release.json", "pulumi up --yes --plan release.json"),
+])
+def test_explicit_iac_choice(tool, plan, apply):
+    workflow = WORKFLOW.replace("terraform validate", "echo release").replace(
+        "terraform plan -input=false -out=release.tfplan", plan
+    ).replace("terraform apply -input=false release.tfplan", apply)
+    assert scan_diff(diff(PATH, workflow))
+    selected = workflow.replace("    steps:", f"    env:\n      HAVCON_IAC_TOOL: {tool}\n    steps:")
+    assert not scan_diff(diff(PATH, selected))
+    for invalid in (
+        selected.replace(f"HAVCON_IAC_TOOL: {tool}", "HAVCON_IAC_TOOL: unknown"),
+        selected.replace(apply, apply.replace("release.", "different.")),
+        selected.replace("environment: production", "environment: dev"),
+        selected.replace(apply, "terraform apply -input=false release.tfplan"),
+    ):
+        assert scan_diff(diff(PATH, invalid))
+
+
+@pytest.mark.parametrize("command", ["pulumi up --yes", "pulumi destroy", "pulumi stack rm", "tofu destroy"])
+def test_unreviewed_iac_mutation(command):
+    assert scan_diff(diff("scripts/release.sh", command))

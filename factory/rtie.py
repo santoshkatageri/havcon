@@ -17,9 +17,11 @@ STATIC_ENFORCER = "havcon-static"
 
 _FLAGS = r"(?:-{1,2}[\w.-]+(?:[=\s]+[^-\s]\S*)?\s+)*"  # e.g. "-n prod ", "--context=x "
 _TF_BIN = r'(?:\b(?:terraform|tofu)(?::[\w.-]+)?|["\']?\$\{?\w+\}?["\']?)'
-_TF_APPLY = re.compile(rf"{_TF_BIN}\s+{_FLAGS}apply\b|tf_actions_subcommand:\s*['\"]?apply\b")
+_IAC_APPLY = re.compile(rf"\bpulumi\s+{_FLAGS}up\b|{_TF_BIN}\s+{_FLAGS}apply\b|tf_actions_subcommand:\s*['\"]?apply\b")
 # Checked on added lines of runtime files (everything except docs and tests).
 IMPERATIVE_COMMANDS = (
+    (re.compile(rf"\bpulumi\s+{_FLAGS}(up|destroy|import|refresh|cancel|state\s+\w+|stack\s+(?:init|rm|import))\b"),
+     "imperative pulumi {0}"),
     (re.compile(rf"\bkubectl\s+{_FLAGS}(apply|edit|delete)\b"), "imperative kubectl {0}"),
     (re.compile(rf"\bdocker[\s-]compose\s+{_FLAGS}(up|exec)\b"), "imperative docker compose {0}"),
     (re.compile(r"\bgcloud\s+compute\s+(ssh)\b"), "imperative gcloud compute {0}"),
@@ -94,8 +96,12 @@ def count_changed_loc(diff_text: str) -> int:
     return sum(d.changed_loc for d in parse_unified_diff(diff_text) if not _matches(d.path, LOC_EXEMPT_GLOBS))
 
 
-_APPLY = re.compile(r"terraform\s+apply -input=false ([\w-]+\.tfplan)")
-_PLAN = re.compile(r"terraform plan -input=false -out=([\w-]+\.tfplan)")
+_APPLY = re.compile(r"(?:terraform|tofu) apply -input=false [\w-]+\.tfplan|pulumi up --yes --plan [\w-]+\.json")
+_PLAN = {
+    "terraform": (re.compile(r"terraform plan -input=false -out=([\w-]+\.tfplan)"), "terraform apply -input=false "),
+    "opentofu": (re.compile(r"tofu plan -input=false -out=([\w-]+\.tfplan)"), "tofu apply -input=false "),
+    "pulumi": (re.compile(r"pulumi preview --save-plan ([\w-]+\.json)"), "pulumi up --yes --plan "),
+}
 
 
 def _protected_apply(path: str, body: str) -> bool:
@@ -109,18 +115,20 @@ def _protected_apply(path: str, body: str) -> bool:
             return False
         approved = False
         for job in workflow["jobs"].values():
+            tool = job.get("env", {}).get("HAVCON_IAC_TOOL", "terraform")
+            pattern, apply_prefix = _PLAN[tool]
             plan = None
             for step in job.get("steps", []):
                 command = step.get("run", "").strip()
                 previous_plan, plan = plan, None
-                if command and (match := _PLAN.fullmatch(command.splitlines()[-1].strip())):
+                if command and (match := pattern.fullmatch(command.splitlines()[-1].strip())):
                     if not step.get("if") and not step.get("continue-on-error"):
-                        plan = (match[1], step.get("working-directory"))
-                if _TF_APPLY.search(command):
+                        plan = (apply_prefix + match[1], step.get("working-directory"))
+                if _IAC_APPLY.search(command):
                     apply = _APPLY.fullmatch(command)
                     if (job.get("environment") != "production" or not apply
                             or step.get("if") or step.get("continue-on-error")
-                            or previous_plan != (apply[1], step.get("working-directory"))):
+                            or previous_plan != (command, step.get("working-directory"))):
                         return False
                     approved = True
         return approved
@@ -154,8 +162,8 @@ def scan_diff(
             # Recheck existing apply steps when only the trigger or environment changes.
             body = git(cwd, "show", f"HEAD:{path}") if cwd else "\n".join(line for _, line in lines)
             protected = _protected_apply(path, body)
-            if cwd and not protected and _TF_APPLY.search(body):
-                findings.append(Finding(vector="gitops", path=path, message="unprotected Terraform deployment"))
+            if cwd and not protected and _IAC_APPLY.search(body):
+                findings.append(Finding(vector="gitops", path=path, message="unprotected IaC deployment"))
         for line_no, line in lines:
             if line.lstrip().startswith(("#", "//", "--")):
                 continue

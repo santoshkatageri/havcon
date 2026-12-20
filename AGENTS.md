@@ -4,7 +4,7 @@ Havcon rests on three pillars: an **Autonomous Software Factory**, a **Harness- 
 
 ## Axiom 0: GitOps
 - Git is the sole source of truth. Agents never mutate clusters, VMs, or databases directly; changes flow PR -> CI/Policy Gates -> GitOps/Deploy.
-- Use Terraform for all cloud resources. Never mutate resources with cloud CLIs. Administrators may apply reviewed saved infrastructure plans, including state bootstrap. Automated releases require a reviewed merge to main and a protected GitHub production environment. Generate and apply the same saved plan in consecutive steps of that job.
+- Use infrastructure as code for all cloud resources. Default to Terraform. When the user chooses OpenTofu or Pulumi, set HAVCON_IAC_TOOL in the deployment job’s env to opentofu or pulumi. Use one tool per state and review any migration separately. Never mutate resources with cloud CLIs. Administrators may apply reviewed saved infrastructure plans, including state bootstrap. Automated releases require a reviewed merge to main and a protected GitHub production environment. Generate and apply the same saved plan in consecutive steps of that job.
 - No floating references: pin images by digest or semver tag and actions by SHA; never `@main` or `:latest`.
 - Product code lives in separate repos (e.g., `aeosight`) that consume Havcon skills, MCP configs, and reusable CI workflows.
 
