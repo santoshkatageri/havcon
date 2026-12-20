@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
+import yaml
+
 from factory.worktree_map import MAX_RTIE_ROUNDS, Finding, RtieVerdict, WorktreeMap, path_within
 
 DEFAULT_LOC_CAP = 400
@@ -19,7 +21,11 @@ IMPERATIVE_COMMANDS = (
     (re.compile(rf"\bkubectl\s+{_FLAGS}(apply|edit|delete)\b"), "imperative kubectl {0}"),
     (re.compile(rf"\bdocker[\s-]compose\s+{_FLAGS}(up|exec)\b"), "imperative docker compose {0}"),
     (re.compile(r"\bgcloud\s+compute\s+(ssh)\b"), "imperative gcloud compute {0}"),
-    (re.compile(rf"\bterraform\s+{_FLAGS}(apply)\b"), "imperative terraform {0}"),
+    (re.compile(r"\b(?:gcloud|aws|az)\s+[^;&|\n]*?\b((?:add|remove|set)-iam-policy-binding|set-iam-policy|"
+                r"create|update|delete|replace|deploy|enable|disable|destroy|patch|add|remove|set|put|attach|detach|"
+                r"start|stop|terminate|modify|grant|revoke|bind|unbind|scale|apply|upsert|assign|publish)\b"),
+     "imperative cloud command {0}"),
+    (re.compile(rf"\bterraform\s+{_FLAGS}(apply|destroy|import|taint)\b"), "imperative terraform {0}"),
 )
 # Checked on added lines of workflows, Dockerfiles, compose files, and manifests.
 FLOATING_REFS = (
@@ -84,9 +90,43 @@ def count_changed_loc(diff_text: str) -> int:
     return sum(d.changed_loc for d in parse_unified_diff(diff_text) if not _matches(d.path, LOC_EXEMPT_GLOBS))
 
 
+_APPLY = re.compile(r"terraform apply -input=false ([\w-]+\.tfplan)")
+_PLAN = re.compile(r"terraform plan -input=false -out=([\w-]+\.tfplan)")
+
+
+def _protected_apply(path: str, body: str) -> bool:
+    """Validate the workflow structure. Reviewers verify branch and environment protections in GitHub."""
+    if not re.fullmatch(r"\.github/workflows/deploy(?:-[\w-]+)?\.ya?ml", path):
+        return False
+    try:
+        workflow = yaml.load(body, Loader=yaml.BaseLoader)
+        triggers = workflow["on"]
+        if set(triggers) != {"push"} or triggers["push"]["branches"] != ["main"] or "tags" in triggers["push"]:
+            return False
+        approved = False
+        for job in workflow["jobs"].values():
+            plan = None
+            for step in job.get("steps", []):
+                command = step.get("run", "").strip()
+                if command and (match := _PLAN.fullmatch(command.splitlines()[-1].strip())):
+                    if not step.get("if") and not step.get("continue-on-error"):
+                        plan = (match[1], step.get("working-directory"))
+                if re.search(r"\bterraform\s+apply\b", command):
+                    apply = _APPLY.fullmatch(command)
+                    if (job.get("environment") != "production" or not apply
+                            or plan != (apply[1], step.get("working-directory"))):
+                        return False
+                    plan = None
+                    approved = True
+        return approved
+    except (yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def scan_diff(
     diff_text: str,
     *,
+    cwd: Path | None = None,
     loc_cap: int = DEFAULT_LOC_CAP,
     owned_paths: list[str] | None = None,
     protected_paths: tuple[str, ...] = (),
@@ -103,11 +143,21 @@ def scan_diff(
         rules = (() if _matches(path, DOC_GLOBS + TEST_GLOBS) else IMPERATIVE_COMMANDS) + (
             FLOATING_REFS if _matches(path, PINNABLE_GLOBS) else ()
         )
-        for line_no, line in diff.added:
+        lines = diff.added
+        protected = False
+        if path.startswith(".github/workflows/") and (not cwd or (cwd / path).is_file()):
+            # Recheck existing apply steps when only the trigger or environment changes.
+            body = git(cwd, "show", f"HEAD:{path}") if cwd else "\n".join(line for _, line in lines)
+            protected = _protected_apply(path, body)
+            if cwd and not protected and re.search(r"\bterraform\s+apply\b", body):
+                findings.append(Finding(vector="gitops", path=path, message="unprotected terraform apply"))
+        for line_no, line in lines:
             if line.lstrip().startswith(("#", "//", "--")):
                 continue
             for pattern, label in rules:
                 if match := pattern.search(line):
+                    if protected and re.fullmatch(r"\s*(?:-\s+)?(?:run:\s+)?terraform apply -input=false [\w-]+\.tfplan\s*", line):
+                        continue
                     message = label.format(match.group(1))
                     findings.append(Finding(vector="gitops", path=path, line=line_no, message=message))
     if (total_loc := count_changed_loc(diff_text)) > loc_cap:
@@ -175,7 +225,7 @@ def enforce_static(
     """Scan the slice branch and record the verdict; `extra_findings` come from adversarial review."""
     record = worktrees.get(slice_id)
     cwd = Path(record.path)
-    findings = scan_diff(branch_diff(cwd, base), loc_cap=loc_cap, owned_paths=record.owned_paths,
+    findings = scan_diff(branch_diff(cwd, base), cwd=cwd, loc_cap=loc_cap, owned_paths=record.owned_paths,
                          protected_paths=worktrees.spec.protected_paths)
     return write_verdict(worktrees, slice_id, head=head_sha(cwd), findings=[*findings, *extra_findings],
                          enforcer_harness=enforcer_harness)

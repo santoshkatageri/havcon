@@ -38,6 +38,7 @@ This repo uses the Havcon 7-stage pipeline. Skills live in \`.agents/skills/\` (
 
 ## Axiom 0: GitOps
 - Git is the source of truth. No direct cluster, VM, or database mutations; changes ship as PRs.
+- Require Terraform for all cloud resources. Never mutate resources with cloud CLIs. Only GitHub deployment workflows triggered by a reviewed merge to main may apply a saved Terraform plan in a protected production environment. Review the plan before approval.
 - Pin images by digest or semver tag and actions by SHA. Never \`@main\` or \`:latest\`.
 
 ## Commands
