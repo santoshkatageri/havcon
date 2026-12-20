@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from factory.replay import Attempt, AttemptKey, Probe, Replay
 
 SCOPE = "tenant/project/verification/target"
@@ -62,3 +64,13 @@ def test_same_run_and_attempt_are_distinct_across_scope_repo_and_workflow() -> N
     assert replay.ingest([REFRESH, *others]) == 4
     assert replay.latest(SCOPE, REPO, WORKFLOW, "B") == REFRESH
     assert replay.latest("missing", REPO, WORKFLOW, "B") is None
+
+
+@pytest.mark.parametrize("field", ["scope", "repository", "workflow", "run"])
+def test_latest_excludes_higher_attempts_outside_requested_identity(field: str) -> None:
+    replay = Replay()
+    higher = replace(REFRESH, key=replace(REFRESH.key, attempt=9, **{field: "other"}))
+    assert replay.ingest([higher]) == 1
+    assert replay.latest(SCOPE, REPO, WORKFLOW, "B") is None
+    assert replay.ingest([REFRESH]) == 1
+    assert replay.latest(SCOPE, REPO, WORKFLOW, "B") == REFRESH
