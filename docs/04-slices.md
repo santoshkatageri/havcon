@@ -6,14 +6,14 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 
 ### replay: Reproduce the parser failure sequence
 - owned_paths: factory/replay.py, tests/test_replay.py
-- status: queued
+- status: done
 - goal: Use docs/09-replay-cases.md to implement an offline characterization replay. Preserve four attempts with three failures and one no-change success. Verify repeat import adds zero, late B2 cannot supersede B3, a probe cannot replace B3, and conflicting B2 is rejected. Removing attempt from the key must break the test. No rewards, grants or actions. Run python -m pytest -q tests/test_replay.py.
 - Acceptance: `python -m pytest -q tests/test_replay.py`. Four attempts remain four after a second replay. A healthy HTTP response cannot erase the two access failures.
 
 ### evidence: Capture immutable release evidence
 - owned_paths: src/domain/release.py, tests/test_evidence.py
 - depends_on: replay
-- status: blocked
+- status: queued
 - goal: Implement verify_event and ingest against a fake signer and in-memory store. Reject bad signatures, replay-window violations and altered digests before persistence. Correlate scope, run, attempt, revision and artifact. An identical repeat is a no-op and conflicting data is quarantined. Run python -m pytest -q tests/test_evidence.py.
 - Acceptance: `python -m pytest -q tests/test_evidence.py`. Reject altered signatures and a second payload with an existing event key.
 
