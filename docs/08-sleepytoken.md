@@ -31,20 +31,11 @@ Each row is a separate proposed invocation. Only a completed and merged prerequi
 
 **Worktree hold.** The active `postgres-feedback` claim owns `factory/cli.py`, `factory/postgres_feedback.py` and `tests/test_postgres_feedback.py`, among other files. The direct conflicts are `feedback` and `storage`. The dependent holds are `privacy`, `checkpoint`, `lookup` and `recovery`. Preserve the claim. Compare the existing branches and reconcile with the owner before changing these statuses. If a slice is already implemented, verify its acceptance evidence and merged commit instead of reimplementing it.
 
-## Before releasing replay
+## Release and cost controls
 
-1. Review and merge the Stage 0 documents, runbook and replay cases into Havcon main through the normal review process. This is a documentation branch. It must not start implementation.
-2. After explicit approval, submit a plan change setting only the status under `### replay:` from `blocked` to `queued`. Leave the other thirteen blocked. Merge the reviewed plan and verify that the checkout, local main and fetched origin/main agree. Preserve local changes.
-3. Use the project launcher with no arguments from the ChatGPT project workspace. Confirm its path points to the Havcon checkout's `docs/04-slices.md`, the only eligible name is `replay`, and no existing branch or active claim conflicts. With no live file it reads the draft for preview only.
-4. Confirm Claude availability, independent Codex review, credentials isolation, a clean execution environment, the test interpreter and an operator-approved budget. Validate CI and mutable infrastructure protections separately. Unresolved static-policy bypasses keep privileged work excluded.
-
-## Run boundaries
-
-- `./sleepytoken` is the read-only readiness check. Only after the above gates, the manual execution form is `./sleepytoken --run <positive-USD-budget>`. Replace the placeholder with an explicitly approved amount. No amount is preselected.
-- The launcher uses `overnight --dry-run`. It invokes models, writes files, creates commits and records local outcomes. It stops before the factory push and PR steps. It does not sandbox arbitrary model actions. Use an isolated environment with no production credentials. Avoid direct `factory.cli run` because it bypasses overnight queue eligibility.
-- The runner snapshots its queue once. Disjoint queued slices can all run sequentially. Release only one at a time. Use no conflicting parallel worktree and never mark a dependency done merely to unlock the next item.
-- The launcher halts on the first failed outcome. Havcon permits at most two review rounds for a slice. Stop on missing verdict, unavailable reviewer, changed HEAD, out-of-scope diff, missing required evidence, authentication issues or ambiguous costs. Preserve the worktree for inspection. Do not clear claims automatically.
-- The budget is a threshold checked between slices. Only provider-reported cost is counted. Missing usage may appear as zero. One slice can exceed the threshold. Use provider-side spending limits and keep the first run supervised. Do not schedule unattended execution until limits are independently verified.
+- After Stage 0 and explicit approval, merge a reviewed change setting only `replay` to `queued`. Confirm the local base and fetched origin/main match. Use the workspace launcher `./sleepytoken` without arguments. Expect exactly one eligible slice from the merged plan. Draft previews cannot authorize execution.
+- Verify both accounts, isolated credentials, external cost limits and a supervised first run. The manual form is `./sleepytoken --run <positive-USD-budget>`. The launcher's `overnight --dry-run` still spends tokens, edits and commits locally. It stops before push. The reported-cost threshold is checked between slices and can undercount or overshoot.
+- Keep one slice eligible. Stop on the first failed outcome, missing evidence or uncertain costs. Preserve existing claims. Never bypass selection with a direct single-slice run. Keep privileged operations blocked while enforcement gaps remain.
 
 ## Required gates for every Havcon change
 
