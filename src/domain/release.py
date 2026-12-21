@@ -156,6 +156,12 @@ class EvidenceVerifier:
     max_skew: timedelta = timedelta(seconds=30)
     _issued: dict[int, weakref.ref[Observation]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
+    def __copy__(self) -> EvidenceVerifier:
+        raise TypeError("EvidenceVerifier is stateful and not copyable; use dataclasses.replace for a fresh verifier")
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> EvidenceVerifier:
+        raise TypeError("EvidenceVerifier is stateful and not copyable; use dataclasses.replace for a fresh verifier")
+
     def issued(self, observation: Observation) -> bool:
         """True only for an object this verifier returned from verify_event."""
         ref = self._issued.get(id(observation))

@@ -195,6 +195,19 @@ def test_provenance_is_per_object_and_per_verifier_not_by_value():
     assert store.accepted == () and store.quarantined == ()
 
 
+@pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy])
+def test_verifier_copy_is_refused_so_provenance_cannot_be_shared(duplicate):
+    issuer = dataclasses.replace(VERIFIER)
+    raw = encode(body(event_id="evt-copy"))
+    event = issuer.verify_event(raw, signed(raw))
+    with pytest.raises(TypeError, match="not copyable"):
+        duplicate(issuer)
+    fresh = dataclasses.replace(issuer)
+    assert fresh._issued is not issuer._issued and not fresh.issued(event) and issuer.issued(event)
+    with pytest.raises(InvalidEvidence, match="verify_event"):
+        InMemoryEvidenceStore(fresh).ingest(event)
+
+
 def test_releasing_first_of_two_identical_verifications_keeps_second_ingestible():
     raw = encode(body(event_id="evt-twice"))
     first, second = VERIFIER.verify_event(raw, signed(raw)), VERIFIER.verify_event(raw, signed(raw))
