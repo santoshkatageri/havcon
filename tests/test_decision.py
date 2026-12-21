@@ -152,6 +152,41 @@ def test_same_event_key_with_different_payload_holds():
     assert run([a, a] + full()[1:]).state is READY  # exact replay is harmless
 
 
+def test_foreign_scope_is_dropped_before_dedupe_and_citations():
+    a = obs("access", "fail", scope=OTHER_TENANT)
+    b = dataclasses.replace(a, evidence_digest="sha256:" + "f" * 64)
+    d = run(full() + [a, b, obs("canary", "x", scope=OTHER_TENANT, observed_at=NOW + timedelta(hours=1))])
+    assert d.state is READY and d.evidence_ids == ids(full())
+    assert not has(d, "conflict:") and not set(ids([a, b])) & set(d.evidence_ids)
+
+
+def test_conflicting_payloads_fail_closed_regardless_of_arrival_order():
+    a = obs("access", "pass")
+    b = dataclasses.replace(a, result="fail")
+    first, second = run([a, b] + full()[1:]), run([b] + full()[1:] + [a])
+    assert first == second and first.state is HOLD
+    assert has(first, "conflict: event") and has(first, "missing: no fresh access")
+    assert not has(first, "failed:") and ids([a])[0] in first.evidence_ids
+
+
+def test_stale_or_retargeted_higher_retry_never_revives_older_success():
+    ok = full(observed_at=NOW - timedelta(minutes=2))
+    stale_retry = run(ok + full(attempt=2, observed_at=NOW - timedelta(minutes=16)))
+    assert stale_retry.state is HOLD and has(stale_retry, "ambiguous: attempt 2")
+    stale_partial = run(full(observed_at=NOW - timedelta(minutes=10)) + full(attempt=2)[1:] +
+                        [obs("access", "pass", attempt=2, observed_at=NOW - timedelta(minutes=16))])
+    assert stale_partial.state is HOLD and has(stale_partial, "missing: no fresh access")
+    retarget = run(full(observed_at=NOW - timedelta(minutes=4)) + full(attempt=2, revision=OLD))
+    assert retarget.state is HOLD and has(retarget, "superseded: latest attempt 2")
+
+
+def test_review_ready_expiry_is_strictly_after_now():
+    edge = release.DEFAULT_MAX_AGE
+    assert run(full(observed_at=NOW - edge)).state is HOLD  # would expire exactly at now
+    d = run(full(observed_at=NOW - edge + timedelta(microseconds=1)))
+    assert d.state is READY and d.expires_at > NOW
+
+
 def test_unknown_signal_holds():
     d = run(full() + [obs("canary", "pass")])
     assert d.state is HOLD and has(d, "unknown signal 'canary'")

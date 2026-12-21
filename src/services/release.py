@@ -63,53 +63,74 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
         holds.add(reason)
         cited.update(_eid(e) for e in evs)
 
-    unique: dict[UUID, Observation] = {}
+    # Foreign scope is dropped first: it never reaches dedupe, conflicts or citations.
+    scoped: list[Observation] = []
     for e in events:
         if not isinstance(e, Observation):
             raise InvalidEvidence("events must be Observation instances")
-        key = _eid(e)
-        if key in unique and unique[key] != e:
-            hold(f"conflict: event {key} has differing payloads", e)
-        unique.setdefault(key, e)
+        if e.scope == scope:
+            scoped.append(e)
+    if len(scoped) < len(events):
+        notes.add(f"ignored {len(events) - len(scoped)} event(s) outside the expected scope")
 
-    scoped = [e for e in unique.values() if e.scope == scope]
-    if len(scoped) < len(unique):
-        notes.add(f"ignored {len(unique) - len(scoped)} event(s) outside the expected scope")
+    # Differing payloads under one key: exclude every variant, cite only the key (order-free).
+    variants: dict[UUID, set[Observation]] = {}
+    for e in scoped:
+        variants.setdefault(_eid(e), set()).add(e)
+    unique: list[Observation] = []
+    for key, vs in variants.items():
+        if len(vs) > 1:
+            holds.add(f"conflict: event {key} has {len(vs)} differing payloads; all excluded")
+            cited.add(key)
+        else:
+            unique.extend(vs)
 
     revisions: dict[str, set[Revision]] = {}
-    for e in scoped:
+    for e in unique:
         revisions.setdefault(_attempt(e), set()).add(e.revision)
     for name, revs in revisions.items():
         if len(revs) > 1:
-            hold(f"conflict: attempt {name} reports {len(revs)} revisions", *[e for e in scoped if _attempt(e) == name])
+            hold(f"conflict: attempt {name} reports {len(revs)} revisions", *[e for e in unique if _attempt(e) == name])
 
-    current = [e for e in scoped if e.revision == revision]
-    if len(current) < len(scoped):
-        notes.add(f"ignored {len(scoped) - len(current)} event(s) for a different revision")
+    # A source/run is relevant if it has any non-stale event for this revision.
+    floor = now - max_age
+    by_run: dict[tuple[str, str], list[Observation]] = {}
+    for e in unique:
+        by_run.setdefault((e.source, e.run_id), []).append(e)
+    relevant = {k: v for k, v in by_run.items() if any(e.revision == revision and e.observed_at > floor for e in v)}
+    skipped = len(unique) - sum(len(v) for v in relevant.values())
+    if skipped:
+        notes.add(f"ignored {skipped} event(s) from source/run pairs without fresh evidence for this revision")
 
-    fresh: list[Observation] = []
-    for e in current:
-        if e.observed_at > now + max_skew:
-            hold(f"future: {e.signal} event {_eid(e)} is after the evaluation clock", e)
-        elif e.observed_at < now - max_age:
-            notes.add(f"stale: ignored {e.signal} event {_eid(e)}")
-        elif e.identity_id != expected_identity:
-            hold(f"identity mismatch: {e.signal} event {_eid(e)} asserted by {e.identity_id!r}", e)
-        else:
-            fresh.append(e)
-
+    # Latest attempt is chosen before freshness, revision or identity filters, so a stale or
+    # retargeted retry can never hand the decision back to an older success.
     selected: list[Observation] = []
-    runs = {(e.source, e.run_id) for e in fresh}
-    if len(runs) > 1:
-        hold(f"ambiguous: evidence spans {len(runs)} source/run pairs; attempts are not stitched", *fresh)
-    elif runs:
-        latest = max(e.attempt for e in fresh)
-        selected = [e for e in fresh if e.attempt == latest]
-        older = [e for e in fresh if e.attempt < latest]
+    if len(relevant) > 1:
+        hold(f"ambiguous: evidence spans {len(relevant)} source/run pairs; attempts are not stitched",
+             *[e for v in relevant.values() for e in v])
+    elif relevant:
+        (run_events,) = relevant.values()
+        latest = max(e.attempt for e in run_events)
+        selected = [e for e in run_events if e.attempt == latest]
+        older = [e for e in run_events if e.attempt < latest]
         if older and min(e.observed_at for e in selected) <= max(e.observed_at for e in older):
             hold(f"ambiguous: attempt {latest} does not strictly follow earlier attempts", *selected, *older)
         elif older:
             notes.add(f"attempt {latest} supersedes attempts {sorted({e.attempt for e in older})}")
+
+    current: list[Observation] = []
+    for e in selected:
+        if e.revision != revision:
+            hold(f"superseded: latest attempt {e.attempt} targets a different revision", e)
+        elif e.observed_at > now + max_skew:
+            hold(f"future: {e.signal} event {_eid(e)} is after the evaluation clock", e)
+        elif e.observed_at <= floor:  # strict: REVIEW_READY expiry is always after now
+            notes.add(f"stale: ignored {e.signal} event {_eid(e)}")
+        elif e.identity_id != expected_identity:
+            hold(f"identity mismatch: {e.signal} event {_eid(e)} asserted by {e.identity_id!r}", e)
+        else:
+            current.append(e)
+    selected = current
 
     for e in selected:
         if e.signal not in PASSING:
