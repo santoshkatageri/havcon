@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import re
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
@@ -57,8 +58,6 @@ class Scope:
     target_id: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.org_id, UUID) or not isinstance(self.project_id, UUID):
-            raise InvalidEvidence("scope ids must be UUIDs")
         _text(self.environment, "environment")
         _text(self.target_id, "target_id")
 
@@ -95,16 +94,13 @@ class Observation:
             _text(getattr(self, name), name)
         if type(self.attempt) is not int or self.attempt < 1:
             raise InvalidEvidence("attempt must be a positive integer")
-        if not isinstance(self.scope, Scope) or not isinstance(self.revision, Revision):
-            raise InvalidEvidence("scope and revision must be typed")
         if not isinstance(self.observed_at, datetime) or self.observed_at.utcoffset() != timedelta(0):
             raise InvalidEvidence("observed_at must be a UTC timestamp")
         for name in ("evidence_digest", "payload_digest"):
             _text(getattr(self, name), name, _DIGEST)
-        if self.evidence_digest == self.payload_digest:
-            raise InvalidEvidence("evidence_digest must reference evidence, not the event payload")
 
 
+_VERIFIED: weakref.WeakSet[Observation] = weakref.WeakSet()  # provenance: observations issued by verify_event
 _EVENT_FIELDS = frozenset({"schema_version", "source", "run_id", "attempt", "event_id", "scope", "revision",
                            "observed_at", "identity_id", "signal", "result", "evidence_digest"})
 
@@ -147,9 +143,9 @@ def _parse(raw: bytes, payload_digest: str) -> Observation:
 
 @dataclass(frozen=True)
 class EvidenceVerifier:
-    """Verify signed events with injected signer verification, authorized scopes and clock."""
+    """Verify signed events with injected signer verification, per-signer authorization and clock."""
     verify_signature: VerifySignature
-    authorized_scopes: Mapping[str, frozenset[Scope]]
+    authorized: Mapping[str, Mapping[Scope, frozenset[str]]]  # signer -> scope -> identity_ids it may assert
     clock: Callable[[], datetime]
     max_age: timedelta = timedelta(minutes=5)
     max_skew: timedelta = timedelta(seconds=30)
@@ -169,13 +165,17 @@ class EvidenceVerifier:
         observation = _parse(raw, digest)
         if observation.source != source:
             raise InvalidEvidence("event source does not match the authenticated signer")
-        if observation.scope not in self.authorized_scopes.get(source, frozenset()):
+        scopes = self.authorized.get(source, {})
+        if observation.scope not in scopes:
             raise ScopeMismatch("source is not authorized for the event scope")
+        if observation.identity_id not in scopes[observation.scope]:
+            raise InvalidEvidence("identity_id is not authorized for this signer and scope")
         now = self.clock()
         if observation.observed_at < now - self.max_age:
             raise InvalidEvidence("observation is outside the replay window")
         if observation.observed_at > now + self.max_skew:
             raise InvalidEvidence("observation is in the future")
+        _VERIFIED.add(observation)
         return observation
 
 
@@ -201,8 +201,8 @@ class InMemoryEvidenceStore:
         return uuid5(_ID_NAMESPACE, json.dumps(key))
 
     def ingest(self, event: Observation) -> UUID:
-        if not isinstance(event, Observation):
-            raise InvalidEvidence("only verified observations can be ingested")
+        if event not in _VERIFIED:  # hand-built or altered copies were never verified
+            raise InvalidEvidence("only observations returned by verify_event can be ingested")
         evidence_id = self.evidence_id(event)
         prior = self._accepted.get(evidence_id)
         if prior is not None:

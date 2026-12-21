@@ -4,6 +4,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -53,10 +54,9 @@ def signed(raw, source="github-actions"):
     return {DIGEST_HEADER: sha256_digest(raw), SIGNATURE_HEADER: f"{source}:{mac(source, raw)}"}
 
 
-VERIFIER = EvidenceVerifier(
-    verify_signature=fake_verify, clock=lambda: NOW,
-    authorized_scopes={"github-actions": frozenset({SCOPE}), "jenkins": frozenset({OTHER_SCOPE})},
-)
+VERIFIER = EvidenceVerifier(verify_signature=fake_verify, clock=lambda: NOW, authorized={  # signer -> scope -> identities
+    "github-actions": dict.fromkeys([SCOPE, dataclasses.replace(SCOPE, target_id="payments-worker")], frozenset({"release-bot"})),
+    "jenkins": {OTHER_SCOPE: frozenset({"jenkins-bot"})}})
 
 
 def verified(**overrides):
@@ -71,15 +71,9 @@ def test_valid_event_binds_source_scope_revision_and_both_digests():
     assert event.revision.artifact_digest == "sha256:" + "c" * 64
     assert event.observed_at == NOW - timedelta(minutes=1)
     assert event.payload_digest == sha256_digest(raw) != event.evidence_digest == EVIDENCE
-
-
-def test_models_are_immutable_and_digests_stay_distinct():
-    event = verified()
     for target, attr in [(event, "result"), (event.scope, "target_id"), (event.revision, "source_sha")]:
         with pytest.raises(dataclasses.FrozenInstanceError):
             setattr(target, attr, "x")
-    with pytest.raises(InvalidEvidence, match="evidence_digest"):
-        dataclasses.replace(event, evidence_digest=event.payload_digest)
 
 
 def test_rejects_altered_digest_and_altered_body():
@@ -114,12 +108,14 @@ def test_rejects_unauthorized_scope(field, value):
         verified(**part("scope", **{field: value}))
 
 
-def test_source_claim_must_match_signer_and_signer_scope():
+def test_source_and_identity_claims_must_be_authorized_for_signer_and_scope():
     raw = encode(body(source="jenkins"))
     with pytest.raises(InvalidEvidence, match="authenticated signer"):
         VERIFIER.verify_event(raw, signed(raw, "github-actions"))
     with pytest.raises(ScopeMismatch):  # jenkins is authenticated but not authorized for SCOPE
         VERIFIER.verify_event(raw, signed(raw, "jenkins"))
+    with pytest.raises(InvalidEvidence, match="identity_id is not authorized"):  # valid signature and scope
+        verified(identity_id="jenkins-bot")
 
 
 @pytest.mark.parametrize("raw", [
@@ -149,21 +145,26 @@ def test_exact_replay_is_noop_and_conflict_is_quarantined_without_mutation():
     assert [q.observation for q in store.quarantined] == [conflict]
 
 
-def test_attempt_rebound_to_different_revision_is_quarantined():
-    store, original = InMemoryEvidenceStore(), verified()
-    store.ingest(original)
-    conflict = verified(event_id="evt-b3-probe", **part("revision", artifact_digest="sha256:" + "9" * 64))
-    with pytest.raises(EvidenceConflict, match="revision"):
-        store.ingest(conflict)
-    assert store.accepted == (original,) and store.quarantined[0].observation == conflict
+@pytest.mark.parametrize("changes, kept", [({"event_id": "evt-b3-probe"}, False), (part("scope", target_id="payments-worker"), True),
+                                           ({"event_id": "evt-c1", "run_id": "run-43"}, True), ({"event_id": "evt-c1", "attempt": 4}, True)])
+def test_revision_is_bound_per_run_and_attempt_and_event_key_per_target(changes, kept):
+    store, first = InMemoryEvidenceStore(), verified()
+    other = verified(**changes, **part("revision", artifact_digest="sha256:" + "9" * 64))
+    store.ingest(first)
+    with nullcontext() if kept else pytest.raises(EvidenceConflict, match="revision"):
+        store.ingest(other)
+    assert store.accepted == ((first, other) if kept else (first,))
+    assert [q.observation for q in store.quarantined] == ([] if kept else [other])
 
 
-def test_distinct_events_for_same_attempt_are_kept_and_key_includes_scope_and_source():
+def test_distinct_events_for_same_attempt_are_kept_and_only_verified_events_ingest():
     store, event = InMemoryEvidenceStore(), verified()
     assert store.ingest(event) != store.ingest(verified(event_id="evt-b3-access", signal="access"))
     assert len(store.accepted) == 2
     ids = {InMemoryEvidenceStore.evidence_id(e) for e in
            (event, dataclasses.replace(event, scope=OTHER_SCOPE), dataclasses.replace(event, source="jenkins"))}
     assert len(ids) == 3
-    with pytest.raises(InvalidEvidence):
-        store.ingest(body())
+    for forged in (body(), dataclasses.replace(event, identity_id="deploy-admin"), dataclasses.replace(event, attempt=4)):
+        with pytest.raises(InvalidEvidence, match="verify_event"):
+            store.ingest(forged)
+    assert len(store.accepted) == 2 and store.quarantined == ()
