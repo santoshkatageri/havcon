@@ -1,6 +1,8 @@
 """Offline proof for release evidence verification and ingestion. Synthetic fixtures only."""
 
+import copy
 import dataclasses
+import gc
 import hashlib
 import hmac
 import json
@@ -135,7 +137,7 @@ def test_rejects_invalid_schema(raw):
 
 
 def test_exact_replay_is_noop_and_conflict_is_quarantined_without_mutation():
-    store, original, conflict = InMemoryEvidenceStore(), verified(), verified(result="success")
+    store, original, conflict = InMemoryEvidenceStore(VERIFIER), verified(), verified(result="success")
     evidence_id = store.ingest(original)
     assert store.ingest(verified()) == evidence_id and store.quarantined == ()
     with pytest.raises(EvidenceConflict) as caught:
@@ -145,26 +147,60 @@ def test_exact_replay_is_noop_and_conflict_is_quarantined_without_mutation():
     assert [q.observation for q in store.quarantined] == [conflict]
 
 
-@pytest.mark.parametrize("changes, kept", [({"event_id": "evt-b3-probe"}, False), (part("scope", target_id="payments-worker"), True),
-                                           ({"event_id": "evt-c1", "run_id": "run-43"}, True), ({"event_id": "evt-c1", "attempt": 4}, True)])
-def test_revision_is_bound_per_run_and_attempt_and_event_key_per_target(changes, kept):
-    store, first = InMemoryEvidenceStore(), verified()
-    other = verified(**changes, **part("revision", artifact_digest="sha256:" + "9" * 64))
+NEW_REVISION = part("revision", artifact_digest="sha256:" + "9" * 64)
+
+
+@pytest.mark.parametrize("changes, conflict", [
+    ({"event_id": "evt-b3-probe", **NEW_REVISION}, "revision"),  # same attempt, new event ID, new revision
+    (NEW_REVISION, "payload differs"),  # same attempt and event ID, new revision
+    ({"result": "success"}, "payload differs"),  # same attempt and event ID, same revision
+    (part("scope", target_id="payments-worker"), None), ({**part("scope", target_id="payments-worker"), **NEW_REVISION}, None),
+    ({"run_id": "run-43"}, None), ({"run_id": "run-43", **NEW_REVISION}, None),
+    ({"attempt": 4}, None), ({"attempt": 4, **NEW_REVISION}, None),
+])
+def test_event_id_is_reusable_across_runs_attempts_targets_but_conflicts_within_attempt(changes, conflict):
+    store, first = InMemoryEvidenceStore(VERIFIER), verified()
+    other = verified(**changes)
+    assert other.event_id == first.event_id or conflict == "revision"
     store.ingest(first)
-    with nullcontext() if kept else pytest.raises(EvidenceConflict, match="revision"):
-        store.ingest(other)
-    assert store.accepted == ((first, other) if kept else (first,))
-    assert [q.observation for q in store.quarantined] == ([] if kept else [other])
+    with nullcontext() if conflict is None else pytest.raises(EvidenceConflict, match=conflict):
+        assert store.ingest(other) != InMemoryEvidenceStore.evidence_id(first)
+    assert store.accepted == ((first,) if conflict else (first, other))
+    assert [q.observation for q in store.quarantined] == ([other] if conflict else [])
 
 
 def test_distinct_events_for_same_attempt_are_kept_and_only_verified_events_ingest():
-    store, event = InMemoryEvidenceStore(), verified()
+    store, event = InMemoryEvidenceStore(VERIFIER), verified()
     assert store.ingest(event) != store.ingest(verified(event_id="evt-b3-access", signal="access"))
     assert len(store.accepted) == 2
     ids = {InMemoryEvidenceStore.evidence_id(e) for e in
-           (event, dataclasses.replace(event, scope=OTHER_SCOPE), dataclasses.replace(event, source="jenkins"))}
-    assert len(ids) == 3
+           (event, dataclasses.replace(event, scope=OTHER_SCOPE), dataclasses.replace(event, source="jenkins"),
+            dataclasses.replace(event, run_id="run-43"), dataclasses.replace(event, attempt=4))}
+    assert len(ids) == 5
     for forged in (body(), dataclasses.replace(event, identity_id="deploy-admin"), dataclasses.replace(event, attempt=4)):
         with pytest.raises(InvalidEvidence, match="verify_event"):
             store.ingest(forged)
     assert len(store.accepted) == 2 and store.quarantined == ()
+
+
+def test_provenance_is_per_object_and_per_verifier_not_by_value():
+    fresh, other_verifier = verified(event_id="evt-fresh"), dataclasses.replace(VERIFIER)
+    foreign = other_verifier.verify_event(encode(body(event_id="evt-fresh")), signed(encode(body(event_id="evt-fresh"))))
+    assert foreign == fresh and other_verifier.issued(foreign) and not VERIFIER.issued(foreign)
+    store = InMemoryEvidenceStore(VERIFIER)
+    for copied in (dataclasses.replace(fresh), copy.copy(fresh), copy.deepcopy(fresh), foreign):
+        assert copied == fresh and copied is not fresh
+        with pytest.raises(InvalidEvidence, match="verify_event"):
+            store.ingest(copied)
+    assert store.accepted == () and store.quarantined == ()
+
+
+def test_releasing_first_of_two_identical_verifications_keeps_second_ingestible():
+    raw = encode(body(event_id="evt-twice"))
+    first, second = VERIFIER.verify_event(raw, signed(raw)), VERIFIER.verify_event(raw, signed(raw))
+    assert first == second and first is not second
+    del first
+    gc.collect()
+    store = InMemoryEvidenceStore(VERIFIER)
+    assert VERIFIER.issued(second) and store.ingest(second) == InMemoryEvidenceStore.evidence_id(second)
+    assert store.accepted == (second,)

@@ -8,7 +8,7 @@ import json
 import re
 import weakref
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid5
@@ -100,7 +100,6 @@ class Observation:
             _text(getattr(self, name), name, _DIGEST)
 
 
-_VERIFIED: weakref.WeakSet[Observation] = weakref.WeakSet()  # provenance: observations issued by verify_event
 _EVENT_FIELDS = frozenset({"schema_version", "source", "run_id", "attempt", "event_id", "scope", "revision",
                            "observed_at", "identity_id", "signal", "result", "evidence_digest"})
 
@@ -143,12 +142,34 @@ def _parse(raw: bytes, payload_digest: str) -> Observation:
 
 @dataclass(frozen=True)
 class EvidenceVerifier:
-    """Verify signed events with injected signer verification, per-signer authorization and clock."""
+    """Trusted ingress boundary: verify signed events with injected signer verification, authorization and clock.
+
+    Provenance is per verifier instance and per object identity. Only the exact Observation objects this
+    verifier returned, while still alive, count as issued. Equal copies, dataclasses.replace results and
+    objects from other verifiers do not. Each call issues a distinct object, so re-verifying identical
+    bytes yields independent observations that stay valid however the others are released.
+    """
     verify_signature: VerifySignature
     authorized: Mapping[str, Mapping[Scope, frozenset[str]]]  # signer -> scope -> identity_ids it may assert
     clock: Callable[[], datetime]
     max_age: timedelta = timedelta(minutes=5)
     max_skew: timedelta = timedelta(seconds=30)
+    _issued: dict[int, weakref.ref[Observation]] = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def issued(self, observation: Observation) -> bool:
+        """True only for an object this verifier returned from verify_event."""
+        ref = self._issued.get(id(observation))
+        return ref is not None and ref() is observation
+
+    def _issue(self, observation: Observation) -> Observation:
+        issued, key = self._issued, id(observation)
+
+        def forget(ref: weakref.ref[Observation]) -> None:
+            if issued.get(key) is ref:  # never drop a newer object that reused the id
+                del issued[key]
+
+        issued[key] = weakref.ref(observation, forget)
+        return observation
 
     def verify_event(self, raw: bytes, headers: Mapping[str, str]) -> Observation:
         lowered = {key.lower(): value for key, value in headers.items()}
@@ -175,8 +196,7 @@ class EvidenceVerifier:
             raise InvalidEvidence("observation is outside the replay window")
         if observation.observed_at > now + self.max_skew:
             raise InvalidEvidence("observation is in the future")
-        _VERIFIED.add(observation)
-        return observation
+        return self._issue(observation)
 
 
 @dataclass(frozen=True)
@@ -187,22 +207,28 @@ class Quarantined:
 
 
 class InMemoryEvidenceStore:
-    """Accept each event key once. Exact replays are no-ops; conflicts are quarantined."""
+    """Accept each delivery key once. Exact replays are no-ops; conflicts are quarantined.
 
-    def __init__(self) -> None:
+    Only observations issued by the bound verifier can be ingested.
+    """
+
+    def __init__(self, verifier: EvidenceVerifier) -> None:
+        self._verifier = verifier
         self._accepted: dict[UUID, Observation] = {}
         self._attempts: dict[tuple[Scope, str, str, int], UUID] = {}
         self._quarantine: list[Quarantined] = []
 
     @staticmethod
     def evidence_id(event: Observation) -> UUID:
+        """Delivery key: scope, source, run, attempt and event ID, so other runs or attempts may reuse an event ID."""
         s = event.scope
-        key = [str(s.org_id), str(s.project_id), s.environment, s.target_id, event.source, event.event_id]
+        key = [str(s.org_id), str(s.project_id), s.environment, s.target_id, event.source, event.run_id,
+               event.attempt, event.event_id]
         return uuid5(_ID_NAMESPACE, json.dumps(key))
 
     def ingest(self, event: Observation) -> UUID:
-        if event not in _VERIFIED:  # hand-built or altered copies were never verified
-            raise InvalidEvidence("only observations returned by verify_event can be ingested")
+        if not self._verifier.issued(event):  # hand-built, copied or foreign observations were never verified here
+            raise InvalidEvidence("only observations returned by this store's verify_event can be ingested")
         evidence_id = self.evidence_id(event)
         prior = self._accepted.get(evidence_id)
         if prior is not None:
