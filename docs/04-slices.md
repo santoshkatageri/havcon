@@ -1,6 +1,6 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. Replay, evidence, decision and grant are done. Timeline is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify timeline before considering any later work.
+Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant and timeline are done. Runner is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify runner before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
@@ -32,16 +32,16 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 - Acceptance: `python -m pytest -q tests/test_grant.py`. Changing one byte of the plan invalidates the approval.
 
 ### timeline: Expose a read-only release timeline
-- owned_paths: src/api/releases.py, tests/test_timeline.py
+- owned_paths: src/api/releases.py, tests/test_timeline.py, src/services/release.py, tests/test_decision.py
 - depends_on: decision
-- status: queued
+- status: done
 - goal: Expose a read-only FastAPI release timeline via an app factory with a simulated principal. Return attempts in stable order and HOLD reasons with evidence IDs. Test that the same release ID in another tenant or project reveals nothing. Run python -m pytest -q tests/test_timeline.py.
 - Acceptance: `python -m pytest -q tests/test_timeline.py`. A second project receives no data. A permitted caller sees the exact failed step.
 
 ### runner: Lease an authorized task to a runner
 - owned_paths: src/services/runners.py, tests/test_runner.py
 - depends_on: grant
-- status: blocked
+- status: queued
 - goal: Exercise simulated personal and managed leases. Verify owner and project isolation, revocation, stale fence rejection and a hold when no independent reviewer is available. No external CLI invocation or automatic provider fallback. Run python -m pytest -q tests/test_runner.py.
 - Acceptance: `python -m pytest -q tests/test_runner.py`. A revoked device loses its lease. Reviewer exhaustion holds the task without weakening independent review.
 
