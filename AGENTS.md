@@ -4,6 +4,7 @@ Havcon rests on three pillars: an **Autonomous Software Factory**, a **Harness- 
 
 ## Axiom 0: GitOps
 - Git is the sole source of truth. Agents never mutate clusters, VMs, or databases directly; changes flow PR -> CI/Policy Gates -> GitOps/Deploy.
+- Use infrastructure as code for all cloud resources. Default to Terraform. When the user chooses OpenTofu or Pulumi, record that choice explicitly. Use one tool per state and review any migration separately. Never mutate resources with cloud CLIs. Administrators may apply a reviewed saved plan, including state bootstrap. Run operations through `ship-boring-ops` or an approved equivalent. The static scan only flags; it never authorizes an apply. External GitOps release policy must verify a protected merge and environment, a scoped runtime identity, pinned and independently reviewed wrappers and actions, and the exact reviewed plan. Any execution it cannot verify is a release hold pending independent ops review.
 - No floating references: pin images by digest or semver tag and actions by SHA; never `@main` or `:latest`.
 - Product code lives in separate repos (e.g., `aeosight`) that consume Havcon skills, MCP configs, and reusable CI workflows.
 

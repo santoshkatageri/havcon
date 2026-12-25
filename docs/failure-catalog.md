@@ -27,5 +27,29 @@ ship-boring-ops); **unit-tested** = covered by pytest only; **planned** = not im
 ## Not exercised
 
 Real Slack posting, GitHub API PR/commit creation (unit-tested with mocks only), OpenCost pricing
-(the kind run used the simulated cost model and the analysis says so), the LLM (non-offline)
-agents, and HavCon running inside the cluster.
+(the kind run used the simulated cost model and the analysis says so), and HavCon running inside
+the cluster.
+
+## With a live LLM
+
+Historical record: run once on a kind cluster (2026-12-12, `qwen/qwen3.8-flash` on an OpenAI-compatible endpoint, watcher
+limited to one test namespace). OOMKilled, CrashLoopBackOff, ImagePullBackOff, missing ConfigMap and
+Unschedulable each healed, with live model calls in every run. Unschedulable and CrashLoopBackOff were
+run once, before two fixes (a crash when the agent asked for logs of a container that never started,
+and namespace scoping of the agent's tools); ImagePullBackOff, missing ConfigMap and OOMKilled were
+rerun after them.
+
+Known limits seen in those 2026-12-12 runs (not re-measured since):
+
+* A watcher pass takes about 1.5 to 5 minutes with the live model (under 1 second offline), because
+  healing waits for the LLM.
+* The model's report text can overreach: it suggested a CPU limit or a GitOps PR the fix did not
+  involve, and quoted waste figures from the simulated cost model. Treat the applied patch and the
+  audit row, not the prose, as the record of what changed.
+* Namespace scoping (`HAVCON_WATCH_NAMESPACES`, else all except the protected ones) applies to tool
+  calls that take a `namespace` argument. Filtering of cluster-wide pod, deployment and HPA listings
+  to in-scope namespaces applies only to the built-in fallback providers. Loaded MCP tools are guarded
+  when their input schema declares a `namespace`; MCP tools without that input pass through this
+  guard, so their cluster-level exposure depends on the tool. The built-in node inventory
+  (`cluster_list_nodes`) and node cost (`cost_node_hourly_cost`) tools take no namespace and, when
+  enabled, can still expose cluster-level data. Anything the tools return is sent to the configured LLM provider.
