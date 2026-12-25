@@ -16,5 +16,5 @@ Before committing or opening a PR, rewrite commit messages, PR titles, PR bodies
 
 ## 3. Open Focused PR
 - Confirm `git diff --stat origin/main...HEAD` stays within one slice (~200–400 LoC excluding locks, fixtures, goldens).
-- Push the branch and open the PR via GitHub MCP or `gh pr create`, attaching the Stage 3 `## Evidence` block and the RTIE verdict SHA.
+- Push the branch and open the PR via GitHub MCP or `gh pr create`. Include the Stage 3 `## Before and after results` table, `## Evidence` block and RTIE verdict SHA. Verify that every functional, UI, and performance improvement has a comparison before merging.
 - Resolve all CI and automated review findings. Never auto-merge `main` or `HAVCON_PROD=1` changes without explicit human approval.

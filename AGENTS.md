@@ -22,7 +22,7 @@ Havcon rests on three pillars: an **Autonomous Software Factory**, a **Harness- 
 - Delegate search and test-writing to native subagents when the harness supports them.
 
 ## Stage 3: Prove (`/07-prove-evidence`)
-- Lint, typecheck, unit/integration tests with network mocked, `git diff --check`, and Playwright MCP headless proof for UI/API changes.
+- Lint, typecheck, unit/integration tests with network mocked, `git diff --check`, and Playwright MCP headless proof for UI/API changes. Capture side-by-side before and after results for every functional, UI, or performance improvement. Include them in the PR.
 
 ## Stage 4: Enforce (`/08-red-team-integrity`)
 - RTIE runs on a different harness than the builder, with blind context, across five vectors: GitOps purity, worktree & scope, security & tenant isolation, test falsifiability, token/prose hygiene.
