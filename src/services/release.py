@@ -34,6 +34,8 @@ class Decision:
     evidence_ids: tuple[UUID, ...]
     policy_digest: str
     expires_at: datetime
+    scope: Scope  # subject the decision was evaluated for
+    revision: Revision
 
 
 def _attempt(e: Observation) -> str:
@@ -150,6 +152,7 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
     used = {_eid(e) for e in selected}
     if holds:
         return Decision(DecisionState.HOLD, tuple(sorted(holds)) + tuple(sorted(notes)),
-                        tuple(sorted(cited | used, key=str)), policy, now)
+                        tuple(sorted(cited | used, key=str)), policy, now, scope, revision)
     return Decision(DecisionState.REVIEW_READY, ("ready for human review; not an approval",) + tuple(sorted(notes)),
-                    tuple(sorted(used, key=str)), policy, min(e.observed_at for e in selected) + max_age)
+                    tuple(sorted(used, key=str)), policy, min(e.observed_at for e in selected) + max_age,
+                    scope, revision)

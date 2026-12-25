@@ -40,15 +40,37 @@ class ApprovalReplayed(ApprovalError):
 
 
 class DecisionLike(Protocol):
-    state: str
-    reasons: Sequence[str]
-    evidence_ids: Sequence[UUID]
-    policy_digest: str
-    expires_at: datetime
+    """Read-only view; matches the frozen evaluator Decision."""
+    @property
+    def state(self) -> str: ...
+    @property
+    def reasons(self) -> Sequence[str]: ...
+    @property
+    def evidence_ids(self) -> Sequence[UUID]: ...
+    @property
+    def policy_digest(self) -> str: ...
+    @property
+    def expires_at(self) -> datetime: ...
+    @property
+    def scope(self) -> Scope: ...
+    @property
+    def revision(self) -> Revision: ...
+
+
+def _subject(scope: Scope, revision: Revision) -> dict[str, str]:
+    return {"org_id": str(scope.org_id), "project_id": str(scope.project_id),
+            "environment": scope.environment, "target_id": scope.target_id,
+            "source_sha": revision.source_sha, "ops_sha": revision.ops_sha,
+            "artifact_digest": revision.artifact_digest, "plan_digest": revision.plan_digest}
+
+
+def subject_digest(scope: Scope, revision: Revision) -> str:
+    return sha256_digest(json.dumps(_subject(scope, revision), sort_keys=True).encode())
 
 
 def decision_digest(decision: DecisionLike) -> str:
     return sha256_digest(json.dumps({
+        "subject": _subject(decision.scope, decision.revision),
         "state": str(getattr(decision.state, "value", decision.state)),
         "reasons": list(decision.reasons),
         "evidence_ids": [str(i) for i in decision.evidence_ids],
@@ -107,6 +129,23 @@ class Grant:
     actor_id: str
     approver_id: str
     expires_at: datetime
+    decision_digest: str
+    policy_digest: str
+
+
+@dataclass(frozen=True)
+class AuthorizationOutcome:
+    """Offline record of one authorization attempt. Holds no credential; written to no sink."""
+    request_id: UUID
+    subject_digest: str
+    decision_digest: str
+    policy_digest: str
+    plan_digest: str
+    action: str
+    target: Scope
+    actor_id: str
+    reviewer_id: str
+    result: str  # "allowed" or "denied:<ErrorClass>"
 
 
 _BOUND = ("scope", "revision", "action", "actor_id", "decision_digest", "policy_digest")
@@ -116,10 +155,34 @@ _BOUND = ("scope", "revision", "action", "actor_id", "decision_digest", "policy_
 class ApprovalVerifier:
     clock: Callable[[], datetime]
     _consumed: set[UUID] = field(default_factory=set, init=False, repr=False)
+    _outcomes: list[AuthorizationOutcome] = field(default_factory=list, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+
+    @property
+    def outcomes(self) -> tuple[AuthorizationOutcome, ...]:
+        with self._lock:
+            return tuple(self._outcomes)
+
+    def _record(self, request: ApprovalRequest, reviewer: ReviewerContext, result: str) -> None:
+        outcome = AuthorizationOutcome(
+            request.id, subject_digest(request.scope, request.revision), request.decision_digest,
+            request.policy_digest, request.revision.plan_digest, request.action, request.scope,
+            request.actor_id, reviewer.principal_id, result)
+        with self._lock:
+            self._outcomes.append(outcome)
 
     def verify(self, request: ApprovalRequest, approval: Approval, plan_bytes: bytes,
                decision: DecisionLike, reviewer: ReviewerContext) -> Grant:
+        try:
+            grant = self._verify(request, approval, plan_bytes, decision, reviewer)
+        except ApprovalError as exc:  # runtime faults propagate unrecorded; they are not decisions
+            self._record(request, reviewer, f"denied:{type(exc).__name__}")
+            raise
+        self._record(request, reviewer, "allowed")
+        return grant
+
+    def _verify(self, request: ApprovalRequest, approval: Approval, plan_bytes: bytes,
+                decision: DecisionLike, reviewer: ReviewerContext) -> Grant:
         now = _utc(self.clock(), "clock")
         for name, item in (("request", request), ("approval", approval), ("decision", decision)):
             _utc(item.expires_at, f"{name}.expires_at")
@@ -130,6 +193,8 @@ class ApprovalVerifier:
                 raise ApprovalMismatch(f"{name} differs between request and approval")
         if not isinstance(plan_bytes, bytes) or sha256_digest(plan_bytes) != request.revision.plan_digest:
             raise ApprovalMismatch("saved plan bytes do not match the approved plan digest")
+        if decision.scope != request.scope or decision.revision != request.revision:
+            raise ApprovalMismatch("decision subject differs from the request scope or revision")
         if decision_digest(decision) != request.decision_digest:
             raise ApprovalMismatch("decision digest differs")
         if decision.policy_digest != request.policy_digest:
@@ -151,4 +216,4 @@ class ApprovalVerifier:
             self._consumed.add(request.id)
         return Grant(uuid5(_GRANT_NAMESPACE, f"{request.id}:{reviewer.principal_id}"), request.id,
                      request.scope, request.revision, request.action, request.actor_id,
-                     reviewer.principal_id, expires_at)
+                     reviewer.principal_id, expires_at, request.decision_digest, request.policy_digest)
