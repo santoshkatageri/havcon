@@ -14,12 +14,22 @@ DEFAULT_LOC_CAP = 400
 STATIC_ENFORCER = "havcon-static"
 
 _FLAGS = r"(?:-{1,2}[\w.-]+(?:[=\s]+[^-\s]\S*)?\s+)*"  # e.g. "-n prod ", "--context=x "
+_TF_BIN = r'(?:\b(?:terraform|tofu)(?::[\w.-]+)?|["\']?\$\{?\w+\}?["\']?)'
+_IAC_APPLY = re.compile(rf"\bpulumi\s+{_FLAGS}up\b|{_TF_BIN}\s+{_FLAGS}apply\b|tf_actions_subcommand:\s*['\"]?apply\b")
 # Checked on added lines of runtime files (everything except docs and tests).
 IMPERATIVE_COMMANDS = (
+    (re.compile(rf"\bpulumi\s+{_FLAGS}(up|destroy|import|refresh|cancel|state\s+\w+|stack\s+(?:init|rm|import))\b"),
+     "imperative pulumi {0}"),
     (re.compile(rf"\bkubectl\s+{_FLAGS}(apply|edit|delete)\b"), "imperative kubectl {0}"),
     (re.compile(rf"\bdocker[\s-]compose\s+{_FLAGS}(up|exec)\b"), "imperative docker compose {0}"),
     (re.compile(r"\bgcloud\s+compute\s+(ssh)\b"), "imperative gcloud compute {0}"),
-    (re.compile(rf"\bterraform\s+{_FLAGS}(apply)\b"), "imperative terraform {0}"),
+    (re.compile(r"\b(?:gcloud|aws|az|gsutil|eksctl|bq)\s+(?!(?:config|account|configure) set )(?:[^;&|\n]*?\s)?((?:add|remove|set)-iam-policy-binding|set-iam-policy|"
+                r"create|update|delete|replace|deploy|enable|disable|destroy|patch|add|remove|set|put|attach|detach|"
+                r"start|stop|terminate|modify|grant|revoke|bind|unbind|scale|apply|upsert|assign|publish|"
+                r"run-instances|rm|cp|mv|sync|mb|rb|reset|invoke|restore|reboot|load)\b"),
+     "imperative cloud command {0}"),
+    (re.compile(r"""tf_actions_subcommand:\s*['"]?(apply)\b"""), "imperative Terraform action {0}"),
+    (re.compile(rf"{_TF_BIN}\s+{_FLAGS}(apply|destroy|import|taint|force-unlock|state\s+(?:rm|mv|push))\b"), "imperative terraform {0}"),
 )
 # Checked on added lines of workflows, Dockerfiles, compose files, and manifests.
 FLOATING_REFS = (
@@ -87,11 +97,15 @@ def count_changed_loc(diff_text: str) -> int:
 def scan_diff(
     diff_text: str,
     *,
+    cwd: Path | None = None,
     loc_cap: int = DEFAULT_LOC_CAP,
     owned_paths: list[str] | None = None,
     protected_paths: tuple[str, ...] = (),
 ) -> list[Finding]:
-    """Deterministic GitOps-purity, scope, and size findings. Every finding is a BLOCKER."""
+    """Deterministic GitOps-purity, scope, and size findings. Every finding is a BLOCKER.
+
+    Deny-only: no tool choice or workflow shape exempts an IaC apply. Release policy outside this scan decides.
+    """
     findings: list[Finding] = []
     for diff in parse_unified_diff(diff_text):
         path = diff.path
@@ -103,6 +117,10 @@ def scan_diff(
         rules = (() if _matches(path, DOC_GLOBS + TEST_GLOBS) else IMPERATIVE_COMMANDS) + (
             FLOATING_REFS if _matches(path, PINNABLE_GLOBS) else ()
         )
+        if cwd and path.startswith(".github/workflows/") and (cwd / path).is_file():
+            # Flag existing apply steps when only the trigger or environment changes.
+            if _IAC_APPLY.search(git(cwd, "show", f"HEAD:{path}")):
+                findings.append(Finding(vector="gitops", path=path, message="IaC apply needs release policy review"))
         for line_no, line in diff.added:
             if line.lstrip().startswith(("#", "//", "--")):
                 continue
@@ -175,7 +193,7 @@ def enforce_static(
     """Scan the slice branch and record the verdict; `extra_findings` come from adversarial review."""
     record = worktrees.get(slice_id)
     cwd = Path(record.path)
-    findings = scan_diff(branch_diff(cwd, base), loc_cap=loc_cap, owned_paths=record.owned_paths,
+    findings = scan_diff(branch_diff(cwd, base), cwd=cwd, loc_cap=loc_cap, owned_paths=record.owned_paths,
                          protected_paths=worktrees.spec.protected_paths)
     return write_verdict(worktrees, slice_id, head=head_sha(cwd), findings=[*findings, *extra_findings],
                          enforcer_harness=enforcer_harness)
