@@ -1,6 +1,6 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. The first supervised release queues replay alone. All other slices remain blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Isolate the first replay before considering any later work.
+Only these 14 Havcon core slices are in scope. Replay, evidence, decision and grant are done. Timeline is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify timeline before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
@@ -25,16 +25,16 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 - Acceptance: `python -m pytest -q tests/test_decision.py`. A stale probe, different revision or missing access evidence holds. A full valid set reaches human review only.
 
 ### grant: Bind approval to the proposed action
-- owned_paths: src/domain/approval.py, tests/test_grant.py
+- owned_paths: src/domain/approval.py, tests/test_grant.py, src/services/release.py, tests/test_decision.py
 - depends_on: decision
-- status: queued
+- status: done
 - goal: Verify a single-use approval against a fake clock, scope, independent reviewer, policy, revision, action and exact plan digest. Test denial of changed bytes, wrong target, expiry, replay and self-approval. Never issue real credentials. Run python -m pytest -q tests/test_grant.py.
 - Acceptance: `python -m pytest -q tests/test_grant.py`. Changing one byte of the plan invalidates the approval.
 
 ### timeline: Expose a read-only release timeline
 - owned_paths: src/api/releases.py, tests/test_timeline.py
 - depends_on: decision
-- status: blocked
+- status: queued
 - goal: Expose a read-only FastAPI release timeline via an app factory with a simulated principal. Return attempts in stable order and HOLD reasons with evidence IDs. Test that the same release ID in another tenant or project reveals nothing. Run python -m pytest -q tests/test_timeline.py.
 - Acceptance: `python -m pytest -q tests/test_timeline.py`. A second project receives no data. A permitted caller sees the exact failed step.
 
