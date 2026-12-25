@@ -175,7 +175,7 @@ class RunnerLeases:
             raise UntrustedTask("task submitter is not the grant's authorized actor")
 
     def _reviewer(self, task: AuthorizedTask, runner: Runner) -> str | None:
-        excluded = {task.principal_id, task.grant.actor_id, runner.owner_id}
+        excluded = {task.principal_id, task.grant.actor_id, task.grant.proposer_id, runner.owner_id}
         for r in self.reviewers:
             if (r.principal_id and r.principal_id not in excluded and task.grant.scope in r.reviewable
                     and self._capacity.get(r.principal_id, 0) > 0):

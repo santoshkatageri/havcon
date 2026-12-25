@@ -55,10 +55,10 @@ FOREIGN = Runner("pool-x", RunnerKind.MANAGED, OTHER_ORG, PROJ,
 CAROL = ReviewerContext("carol", frozenset({SCOPE}))
 
 
-def make_grant(verifier, scope=SCOPE, request_id=REQUEST_ID):
+def make_grant(verifier, scope=SCOPE, request_id=REQUEST_ID, proposer="bob"):
     decision = Decision(DecisionState.REVIEW_READY, (), (UUID("55555555-5555-4555-8555-555555555555"),),
                         POLICY, NOW + timedelta(minutes=30), scope, REV)
-    req = ApprovalRequest(request_id, scope, REV, "deploy", "bob", "bob", decision_digest(decision), POLICY,
+    req = ApprovalRequest(request_id, scope, REV, "deploy", "bob", proposer, decision_digest(decision), POLICY,
                           NOW + timedelta(minutes=20))
     appr = Approval(req.id, scope, REV, "deploy", "bob", "alice", req.decision_digest, POLICY,
                     NOW + timedelta(minutes=10))
@@ -185,6 +185,22 @@ def test_reviewer_exhaustion_holds_without_relaxing_independence(clock, verifier
         svc.lease(AuthorizedTask(TASK_ID, second, "bob"), "pool-1")
 
 
+def test_proposer_distinct_from_actor_cannot_review_the_task(clock, verifier):
+    grant = make_grant(verifier, proposer="carol")
+    assert (grant.proposer_id, grant.actor_id) == ("carol", "bob")
+    # carol, the proposer, is the only in-scope reviewer with capacity.
+    svc = service(clock, verifier, reviewers=(CAROL,), capacity={"carol": 5})
+    held = svc.lease(AuthorizedTask(TASK_ID, grant, "bob"), "pool-1")
+    assert held == Hold(TASK_ID, "no independent reviewer available")
+    assert svc.holds == (held,)
+    with pytest.raises(LeaseLost):
+        svc.validate(Lease(TASK_ID, "pool-1", 1, NOW + timedelta(minutes=5)), "pool-1")
+    # An independent in-scope reviewer still lets the same task proceed.
+    svc = service(clock, verifier, reviewers=(CAROL, ReviewerContext("dave", frozenset({SCOPE}))),
+                  capacity={"carol": 5, "dave": 1})
+    assert isinstance(svc.lease(AuthorizedTask(TASK_ID, grant, "bob"), "pool-1"), Lease)
+
+
 def test_only_the_complete_issued_grant_is_trusted(clock, verifier):
     grant = make_grant(verifier)
     svc = service(clock, verifier)
@@ -194,6 +210,7 @@ def test_only_the_complete_issued_grant_is_trusted(clock, verifier):
         dataclasses.replace(grant, expires_at=grant.expires_at + timedelta(hours=1)),
         dataclasses.replace(grant, grant_id=UUID(int=1)),
         dataclasses.replace(grant, approver_id="carol"),
+        dataclasses.replace(grant, proposer_id="erin"),
     )
     for item in forged:
         assert not verifier.is_issued(item)

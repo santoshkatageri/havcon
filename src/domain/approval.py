@@ -131,6 +131,7 @@ class Grant:
     expires_at: datetime
     decision_digest: str
     policy_digest: str
+    proposer_id: str  # verified request.proposer_id; must not review the task
 
 
 @dataclass(frozen=True)
@@ -218,7 +219,8 @@ class ApprovalVerifier:
             raise ApprovalExpired("approval window has closed")
         grant = Grant(uuid5(_GRANT_NAMESPACE, f"{request.id}:{reviewer.principal_id}"), request.id,
                       request.scope, request.revision, request.action, request.actor_id,
-                      reviewer.principal_id, expires_at, request.decision_digest, request.policy_digest)
+                      reviewer.principal_id, expires_at, request.decision_digest, request.policy_digest,
+                      request.proposer_id)
         with self._lock:
             if request.id in self._consumed:
                 raise ApprovalReplayed("request already consumed")
