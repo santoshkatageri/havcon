@@ -206,7 +206,21 @@ def test_policy_digest_binds_identity_and_freshness():
 
 def test_review_ready_never_approves_or_dispatches():
     assert {f.name for f in dataclasses.fields(Decision)} == {
-        "state", "reasons", "evidence_ids", "policy_digest", "expires_at", "scope", "revision"}
+        "state", "reasons", "evidence_ids", "policy_digest", "expires_at", "scope", "revision",
+        "failed_evidence_ids"}
+    assert run(full()).failed_evidence_ids == ()
+
+
+def test_failed_evidence_ids_name_only_accepted_failures():
+    events = full(journey="fail")
+    d = run(events + [events[2]])  # identical replay counts once
+    assert d.state is HOLD and d.failed_evidence_ids == ids(events[2:])
+    rejected = [obs("user_journey", "fail", event_id="evt-f", observed_at=NOW + timedelta(minutes=1)),
+                obs("access", "denied", event_id="evt-x", identity_id="other-bot")]
+    d = run(full() + rejected)  # cited but never accepted
+    assert d.state is HOLD and set(ids(rejected)) <= set(d.evidence_ids) and d.failed_evidence_ids == ()
+    d = run(events + [dataclasses.replace(events[0], result="fail")])  # conflict: fail closed, unattributed
+    assert d.state is HOLD and d.failed_evidence_ids == ()
     assert {s.value for s in DecisionState} == {"HOLD", "REVIEW_READY"}
     assert not any(hasattr(release, n) for n in ("approve", "authorize", "dispatch"))
 
