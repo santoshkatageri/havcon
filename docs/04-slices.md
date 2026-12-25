@@ -1,6 +1,6 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant and timeline are done. Runner is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify runner before considering any later work.
+Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline and runner are done. Delegate is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify delegate before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
@@ -39,16 +39,16 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 - Acceptance: `python -m pytest -q tests/test_timeline.py`. A second project receives no data. A permitted caller sees the exact failed step.
 
 ### runner: Lease an authorized task to a runner
-- owned_paths: src/services/runners.py, tests/test_runner.py
+- owned_paths: src/services/runners.py, tests/test_runner.py, src/domain/approval.py
 - depends_on: grant
-- status: queued
+- status: done
 - goal: Exercise simulated personal and managed leases. Verify owner and project isolation, revocation, stale fence rejection and a hold when no independent reviewer is available. No external CLI invocation or automatic provider fallback. Run python -m pytest -q tests/test_runner.py.
 - Acceptance: `python -m pytest -q tests/test_runner.py`. A revoked device loses its lease. Reviewer exhaustion holds the task without weakening independent review.
 
 ### delegate: Delegate a pinned operation
 - owned_paths: src/services/delegation.py, src/adapters/operations.py, tests/test_delegate.py
 - depends_on: grant
-- status: blocked
+- status: queued
 - goal: Use only a fake operations adapter and authorized immutable workflow references. Test that a lost acknowledgement triggers lookup by idempotency key, produces one job, and rejects an untrusted wrapper or expired grant before dispatch. Run python -m pytest -q tests/test_delegate.py.
 - Acceptance: `python -m pytest -q tests/test_delegate.py`. A replay creates one external job. An untrusted wrapper obtains no deployment grant.
 
