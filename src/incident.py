@@ -14,7 +14,12 @@ from typing import Any
 
 from src.db import enqueue_remediation_proposal, log_audit_event
 from src.redact import redact_changes, redact_text
-from src.remediation import Remediation, build_remediation, changes_as_yaml, manifest_path
+from src.remediation import (
+    Remediation,
+    build_remediation,
+    changes_as_yaml,
+    manifest_path,
+)
 from src.workflows.crash_triage import build_approval_slack_blocks
 
 logger = logging.getLogger(__name__)
@@ -42,11 +47,11 @@ def plan(incident, cluster) -> Remediation:
     """Deterministic plan from read-only cluster state. No model is involved."""
     try:
         logs = cluster.get_pod_logs(incident.namespace, incident.pod_name, 50)
-    except Exception:  # logs are only a hint for classification
+    except Exception:  # noqa: BLE001 - logs are an optional hint; any provider failure falls back to no logs
         logs = ""
     try:
         return build_remediation(incident, cluster, logs)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - an unplannable incident becomes a manual proposal, not a crash
         return Remediation("manual", f"Could not plan an automatic fix ({type(exc).__name__}); investigate manually.")
 
 
@@ -110,6 +115,6 @@ async def report(p: Proposed, outcome: dict[str, Any], cluster, llm=None) -> str
 
     try:
         return await explain(p.incident, p.remediation, {k: outcome[k] for k in ("path", "verify")}, llm)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the report is optional; the proposal is already queued and recorded
         logger.warning("incident report failed (%s); using the deterministic analysis", type(exc).__name__)
         return p.analysis

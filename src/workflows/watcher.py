@@ -102,7 +102,7 @@ async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None, llm=
         p = propose(incident, cluster)
         try:
             post_proposal(p.slack_blocks, f"Havcon: {incident.reason} on {incident.namespace}/{incident.workload} (awaiting approval)")
-        except Exception as exc:  # the proposal is queued and audited; Slack is best-effort
+        except Exception as exc:  # noqa: BLE001 - Slack is best-effort; the proposal is already queued and audited
             logger.warning("posting proposal #%s failed (%s)", p.msg_id, type(exc).__name__)
         recorded = record(p)
         outcomes.append((p, recorded))

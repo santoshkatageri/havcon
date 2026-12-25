@@ -14,15 +14,16 @@ reviewed merge       -> the GitOps reconciler (Argo CD) deploys the change
 ```
 
 - **Detection is deterministic.** The watcher classifies issues from observed cluster state
-  using fixed rules from the failure catalog. A model may help draft an explanation or a
-  proposal, but it never decides whether an issue exists and never authorizes a change.
+  using fixed rules from the failure catalog, and the proposed change is chosen by deterministic
+  code. A model only drafts the incident report; it never decides whether an issue exists,
+  never chooses or authorizes a change.
 - **Approval only opens a PR.** A human **Approve** opens a pull request in the existing GitOps
   repository. It does not merge, apply, or deploy anything.
 - **Deployment happens through review.** The change reaches the cluster only after the PR is
   reviewed and merged, and the reconciler syncs it.
-- **The initial outcome is "verification pending".** After the PR is opened, the incident is
-  recorded as verification pending, not as fixed. Resolution is confirmed only from
-  later observed state.
+- **The initial outcome is "verification pending".** When the proposal is queued, before any
+  approver acts or a PR is opened, the incident is recorded as verification pending, not as
+  fixed. Resolution is confirmed only from later observed state.
 - **No direct cluster writes from the watcher.** The watcher never patches a workload through the
   Kubernetes API and never commits or pushes to a GitOps checkout, in any mode.
 
@@ -51,7 +52,7 @@ patches or Git pushes from the watcher:
 
 | Setting | Status |
 |:--|:--|
-| `HAVCON_PROD` | Legacy. The watcher uses the approval + GitOps PR flow regardless of its value. The startup `approval_mode` log/audit row is still written. |
+| `HAVCON_PROD` | Legacy. The watcher uses the approval + GitOps PR flow regardless of its value. The watcher no longer writes a startup `approval_mode` log/audit row. |
 | `HAVCON_GITOPS_PUSH` | Legacy. Accepted but ignored by the watcher; it never commits or pushes. |
 | `HAVCON_AUTOHEAL_MAX_PER_HOUR` | Legacy. There is no auto-apply on the watcher path. |
 

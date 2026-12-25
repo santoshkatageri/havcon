@@ -168,7 +168,7 @@ async def test_legacy_graph_argument_is_accepted_but_not_called(no_mutation):
 
 def test_incident_path_loads_no_mcp_tools_and_no_supervisor():
     code = "import sys, src.workflows.watcher; sys.exit(int('src.agents.supervisor' in sys.modules or 'src.mcp_client' in sys.modules))"
-    assert subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent).returncode == 0
+    assert subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent, check=False).returncode == 0
 
 
 # ------------------------------------- report after proposal and audit

@@ -72,7 +72,7 @@ def offline_report(incident, remediation, outcome: dict[str, Any]) -> str:
 async def explain(incident, remediation, outcome: dict[str, Any], llm=None) -> str:
     try:
         model = llm or get_chat_model()
-    except Exception as exc:  # bad LLM config must not take the incident path down
+    except Exception as exc:  # noqa: BLE001 - bad LLM config must not take the incident path down
         logger.warning("LLM unavailable (%s); using the deterministic report", type(exc).__name__)
         return offline_report(incident, remediation, outcome)
     if getattr(model, "offline_mode", False):
@@ -86,7 +86,7 @@ async def explain(incident, remediation, outcome: dict[str, Any], llm=None) -> s
             timeout=REPORT_TIMEOUT_SECONDS,
         )
         text = reply.content if isinstance(reply.content, str) else str(reply.content)
-    except Exception as exc:  # the proposal does not depend on the report
+    except Exception as exc:  # noqa: BLE001 - any model SDK error falls back; the proposal does not depend on the report
         logger.warning("report LLM call failed (%s); using the deterministic report", type(exc).__name__)
         return offline_report(incident, remediation, outcome)
     return redact_text(text)[:MAX_REPORT_CHARS]
