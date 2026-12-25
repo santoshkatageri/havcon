@@ -1,10 +1,23 @@
-# Havcon — Autonomous Software Factory, Agentic DevOps & AI-Ready IDP
+# Havcon — Agentic Software Delivery Platform
 
-Havcon is an open-source, closed-loop platform for building, deploying, and self-healing software. It combines:
+Havcon is an open-source, closed-loop platform for building, deploying, and self-healing software. Git is the sole source of truth: every change, including automated remediation, lands as a reviewed PR.
 
-1. **Software Factory (`AGENTS.md`, `skills/`, `.github/workflows/`):** Structured upstream alignment (`01-product-spec` → `04-vertical-slice`) and isolated PR execution (`05-isolate-worktree` → `08-ship-pr`) so external product repos ship small, verified vertical slices.
-2. **Harness- & Model-Agnostic Ecosystem (`CLAUDE.md`, `GEMINI.md`, `config/`):** Shared `SKILL.md` workflows across **Claude Code, Codex CLI, Gemini CLI, and Cursor**, backed by profile-based LLM routing and a deterministic offline fallback.
-3. **Agentic DevOps, Self-Heal & FinOps (`src/`, `manifests/`, `blueprints/`):** A human-in-the-loop LangGraph supervisor/specialist engine for Kubernetes anomaly detection, pod remediation, and cloud cost right-sizing, plus golden-path blueprints for standalone product repos.
+1. **Autonomous Software Factory (`AGENTS.md`, `skills/`, `.github/workflows/`):** A 7-stage pipeline with 15 skills, from alignment docs to an adversarial pre-PR gate, so product repos ship small, verified vertical slices.
+2. **Harness- & Model-Agnostic Ecosystem (`CLAUDE.md`, `GEMINI.md`, `ecosystem/`, `config/`):** The same `SKILL.md` workflows run in Claude Code, Codex CLI, Gemini CLI, and Cursor, with shared MCP server configs and a gateway that routes across Vertex AI Gemini, Anthropic, OpenAI, and local Ollama/vLLM.
+3. **Self-Healing AI-Ready IDP (`src/`, `manifests/`, `blueprints/`):** A human-in-the-loop LangGraph supervisor for Kubernetes anomaly detection, remediation PRs, and cost right-sizing, plus golden-path blueprints for product repos.
+
+### 7-Stage Pipeline
+
+| Stage | Skills |
+|---|---|
+| 0: Align | `00-brownfield-recon`, `01-product-spec`, `02-architecture`, `03-program-design`, `04-vertical-slice` |
+| 1: Isolate | `05-isolate-worktree` (Dedicated Worktree Map under `.havcon-worktrees/<repo>/`) |
+| 2: Build | `06-build-service` |
+| 3: Prove | `07-prove-evidence` |
+| 4: Enforce (RTIE) | `08-red-team-integrity` (cross-harness, SHA-pinned verdict) |
+| 5: Ship | `09-ship-pr` |
+| 6: Operate | `10-incident-triage`, `11-self-heal-pr`, `12-finops-rightsize` |
+| 7: Learn & Evolve | `13-token-hygiene` (all stages), `14-rl-feedback-loop` |
 
 ---
 
@@ -12,9 +25,10 @@ Havcon is an open-source, closed-loop platform for building, deploying, and self
 
 ```text
 havcon/
-├── AGENTS.md                        # Master Software Factory & Boring Ops rules
+├── AGENTS.md                        # 7-stage pipeline and GitOps rules
 ├── CLAUDE.md / GEMINI.md            # Harness entrypoints pointing to @AGENTS.md
-├── skills/                          # 11 modular SKILL.md workflows (Build + Triage + Self-Heal + FinOps)
+├── skills/                          # 15 SKILL.md workflows (00–14) across the 7 stages
+├── ecosystem/                       # Example MCP server and Headroom gateway configs
 ├── blueprints/                      # Standalone product starters (FastAPI + React + pgmq + Caddy + KMS)
 ├── .github/workflows/               # Reusable CI verification gates for external product repos
 ├── src/                             # LangGraph supervisor/specialists, watcher, Slack webhook, GitOps PRs
@@ -28,7 +42,7 @@ havcon/
 
 ## Part 1: Using Havcon as a Software Factory (For Product Repos)
 
-Keep product application code (such as `aeosight`) in its own repository and link Havcon's skills and harness entrypoints into it:
+Keep product application code (such as `aeosight`) in its own repository. The installer symlinks all 15 skills and writes a product-scoped `AGENTS.md` template if none exists:
 
 ```bash
 ./scripts/install-havcon-into-product.sh /path/to/your-product-repo
@@ -39,8 +53,10 @@ External repositories can also call Havcon's reusable CI workflow on every PR:
 ```yaml
 jobs:
   factory-gate:
-    uses: santoshkatageri/havcon/.github/workflows/factory-python-react.yml@main
+    uses: santoshkatageri/havcon/.github/workflows/factory-python-react.yml@<commit-sha>  # pin; never @main
 ```
+
+Copy `ecosystem/mcp-servers/mcp.example.json` and `ecosystem/gateway/headroom.example.yaml` into the product repo and pin every version placeholder.
 
 Starter application templates live under `blueprints/` (including `blueprints/fastapi-react-pgmq-compose/` for single-VM pilot deployments with Caddy, FastAPI, PostgreSQL `pgmq`, and GCP KMS envelope encryption).
 

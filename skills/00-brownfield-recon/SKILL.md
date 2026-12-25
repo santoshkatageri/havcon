@@ -3,7 +3,7 @@ name: 00-brownfield-recon
 description: Use when onboarding Havcon onto an existing, forked, or legacy codebase before planning changes, to map current architecture, hotspots, global state risks, and characterization test seams.
 ---
 
-# Brownfield & Forked Codebase Recon
+# Stage 0: Align — Brownfield & Forked Codebase Recon
 
 Run this read-only discovery pass before creating `docs/01-product.md`, `docs/03-program-design.md`, or `docs/04-slices.md` in an existing or forked repository.
 
