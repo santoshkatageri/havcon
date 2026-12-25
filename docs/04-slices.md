@@ -1,6 +1,6 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline, runner and delegate are done. View is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify view before considering any later work.
+Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline, runner, delegate and view are done. Feedback is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify feedback before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
@@ -55,14 +55,14 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 ### view: Show evidence in the first Havcon UI
 - owned_paths: frontend/src/releases/, tests/test_view.py
 - depends_on: timeline
-- status: queued
+- status: done
 - goal: Render the read-only timeline using the existing API contract and offline fixtures. Show revision, target, attempt history and hold reasons. Verify empty, denied and stale states, accessible evidence links and no release control. Use a local browser fixture with no external calls. Run python -m pytest -q tests/test_view.py.
 - Acceptance: `python -m pytest -q tests/test_view.py`. The browser shows the affected target, commit, hold reason and accessible evidence links. No deploy button is enabled.
 
 ### feedback: Reconcile the existing Stage 7 candidate
 - owned_paths: factory/execution_feedback.py, factory/reward_memory.py, factory/cli.py, factory/run.py, tests/test_execution_feedback.py
 - depends_on: replay
-- status: blocked
+- status: queued
 - goal: After reconciliation, reuse the reviewed Stage 7 implementation where available. Verify that each workflow attempt is counted once, untrusted log content stays out of prompts, and only the same PR and exact commit affect harness selection. Use offline fixtures and retain existing memory formats. Run python -m pytest -q tests/test_execution_feedback.py.
 - Acceptance: `python -m pytest -q tests/test_execution_feedback.py`. Reimport creates zero duplicates. Only an exact PR and SHA can influence the recorded harness pair.
 

@@ -29,7 +29,7 @@ Each row is a separate proposed invocation. Only a completed and merged prerequi
 | 13 | lookup | privacy | Scoped lessons are relevant. Revoked and unrelated records stay invisible. |
 | 14 | recovery | view, checkpoint, lookup, runner | Replay the incident end to end. Only a person can authorize resumption. |
 
-**Worktree hold.** The active `postgres-feedback` claim owns `factory/cli.py`, `factory/postgres_feedback.py` and `tests/test_postgres_feedback.py`, among other files. The direct conflicts are `feedback` and `storage`. The dependent holds are `privacy`, `checkpoint`, `lookup` and `recovery`. Preserve the claim. Compare the existing branches and reconcile with the owner before changing these statuses. If a slice is already implemented, verify its acceptance evidence and merged commit instead of reimplementing it.
+**Claim reconciliation.** View merged in PR #35 at `0ad1056444fe26e0356f8ee4fe92e2f21696a650`. Verified local state: `feat/execution-feedback` and `feat/postgres-feedback` both point to `e306ba2` and are clean. That commit contains the feedback candidate work, not a PostgreSQL implementation. Retire only the duplicate local `postgres-feedback` claim and preserve both branches and worktrees. Claude Code will reuse the exact `e306ba2` feedback candidate under a fresh scoped claim for `feedback`. `storage` remains blocked until feedback is merged, a reviewed database contract exists and a supervised restore is proven. `privacy`, `checkpoint`, `lookup` and `recovery` remain blocked by their dependencies. If a slice is already implemented, verify its acceptance evidence and merged commit instead of reimplementing it.
 
 ## Release and cost controls
 
