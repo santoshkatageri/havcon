@@ -6,18 +6,17 @@ import logging
 from dataclasses import dataclass
 
 from src import policy
-from src.agents.supervisor import build_havcon_graph
-from src.autoheal import try_auto_heal
 from src.config import settings
 from src.db import count_recent_audit
 from src.diagnosis import canonical_reason, pick_reason
-from src.mcp_client import load_cluster_tools
+from src.incident import propose, record, report
 from src.notify import post_proposal
 from src.providers.factory import get_cluster_provider
-from src.store import get_store
-from src.workflows.crash_triage import build_approval_slack_blocks, handle_pod_crash_event
 
 logger = logging.getLogger(__name__)
+
+# A running pod must stay unready this long before it counts as ReadinessProbeFailing.
+READINESS_GRACE_SECONDS = 180
 
 
 @dataclass(frozen=True)
@@ -27,9 +26,6 @@ class CrashIncident:
     workload: str
     reason: str
     container: str = ""
-
-
-READINESS_GRACE_SECONDS = 180
 
 
 class CrashWatcher:
@@ -42,18 +38,31 @@ class CrashWatcher:
         incidents: dict[tuple[str, str], CrashIncident] = {}
         watched = policy.watched_namespaces()
         for pod in self.cluster_provider.list_pods(namespace="all"):
+            # Protected namespaces stay out even when explicitly listed as watched.
+            if policy.is_protected_namespace(pod.namespace):
+                continue
             if watched and pod.namespace not in watched:
                 continue
-            reasons = [cs.reason for cs in pod.container_statuses if cs.reason]
-            not_ready = (
+            statuses = pod.container_statuses
+            ready_failing = (
                 pod.phase == "Running"
                 and pod.age_seconds > READINESS_GRACE_SECONDS
-                and any(not cs.ready for cs in pod.container_statuses)
+                and any(not cs.ready for cs in statuses)
             )
-            reason = canonical_reason(pick_reason(pod.reason, reasons, ready_failing=not_ready))
-            if not reason:
+            # Classify only the current state: last_terminated_reason is history, and a
+            # recovered (Running, ready) pod with a past OOMKilled is not an incident.
+            raw = pick_reason(
+                pod.reason,
+                [cs.reason for cs in statuses if cs.reason],
+                ready_failing,
+            )
+            if not raw:
                 continue
-            container = next((cs.name for cs in pod.container_statuses if cs.reason == reason or not cs.ready), "")
+            reason = canonical_reason(raw)
+            container = next(
+                (cs.name for cs in statuses if cs.reason == raw),
+                next((cs.name for cs in statuses if not cs.ready), ""),
+            )
             incidents.setdefault(
                 (pod.namespace, pod.workload),
                 CrashIncident(namespace=pod.namespace, pod_name=pod.pod_name, workload=pod.workload, reason=reason, container=container),
@@ -76,41 +85,56 @@ class CrashWatcher:
         ]
 
 
-async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None) -> list[dict]:
+async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None, llm=None) -> list[dict]:
+    """Detect, plan and queue a proposal for every new incident, record it, then report.
+
+    Nothing is applied: each fix goes to the human approval flow, which opens a GitOps PR.
+    ``graph`` is accepted for compatibility and not called; planning needs no model. The only
+    model use is one tool-free report per incident, after its proposal and record exist.
+    """
+    del graph  # legacy argument: the supervisor graph is not on the incident path
     watcher = watcher or CrashWatcher()
     incidents = watcher.filter_new_incidents(watcher.scan_once())
     if not incidents:
         return []
 
-    if graph is None:
-        k8s_tools, opencost_tools = await load_cluster_tools()
-        graph = build_havcon_graph(k8s_tools=k8s_tools, opencost_tools=opencost_tools)
-
+    cluster = watcher.cluster_provider
     outcomes = []
     for incident in incidents:
-        outcome = await handle_pod_crash_event(
-            graph=graph,
-            namespace=incident.namespace,
-            pod_name=incident.pod_name,
-            deployment_name=incident.workload,
-            reason=incident.reason,
-            container=incident.container,
-        )
-        applied, note = try_auto_heal(outcome["proposal"], outcome["pgmq_msg_id"], watcher.cluster_provider)
-        if applied:
-            outcome["slack_blocks"] = build_approval_slack_blocks(outcome["pgmq_msg_id"], outcome["proposal"], auto_applied=note)
-        outcome["auto_healed"] = applied
-        outcome["policy_note"] = note
-        post_proposal(
-            outcome["slack_blocks"],
-            f"Havcon: {incident.reason} on {incident.namespace}/{incident.workload}" + (" (auto-healed)" if applied else ""),
-        )
-        outcomes.append({"incident": incident, "outcome": outcome})
-    return outcomes
+        p = propose(incident, cluster)
+        status = "awaiting approval" if p.path == "approval" else "manual investigation required"
+        try:
+            post_proposal(p.slack_blocks, f"Havcon: {incident.reason} on {incident.namespace}/{incident.workload} ({status})")
+        except Exception as exc:  # noqa: BLE001 - Slack is best-effort; the proposal is already queued and audited
+            logger.warning("posting proposal #%s failed (%s)", p.msg_id, type(exc).__name__)
+        recorded = record(p)
+        outcomes.append((p, recorded))
+
+    reports = await asyncio.gather(*(report(p, o, cluster, llm) for p, o in outcomes))
+    return [
+        {
+            "incident": p.incident,
+            "outcome": {
+                "thread_id": p.thread_id,
+                "pgmq_msg_id": p.msg_id,
+                "analysis": p.analysis,
+                "proposal": p.proposal,
+                "remediation": p.remediation,
+                "slack_blocks": p.slack_blocks,
+                "auto_healed": False,
+                "policy_note": (
+                    "queued for human approval and GitOps PR" if p.path == "approval" else "manual investigation required"
+                ),
+                "outcome": o,
+                "report": r,
+            },
+        }
+        for (p, o), r in zip(outcomes, reports)
+    ]
 
 
 async def _run_cli_once():
-    policy.announce_mode(get_store())
+    # No approval-mode announcement: this watcher only queues proposals and never auto-applies.
     outcomes = await run_watcher_once()
     if not outcomes:
         print("No crash incidents detected.")
@@ -124,7 +148,9 @@ async def _run_cli_once():
         )
         print(f"Queued proposal id: {outcome['pgmq_msg_id']}")
         print(f"Remediation: {outcome['remediation'].summary}")
-        print(f"Auto-healed: {outcome['auto_healed']} ({outcome['policy_note']})")
+        print(f"Status: {outcome['policy_note']}")
+        print(f"Verify: {outcome['outcome']['verify']}")
+        print(f"Report: {outcome['report']}")
 
 
 def main():
