@@ -32,19 +32,22 @@ the cluster.
 
 ## With a live LLM
 
-Run once on a kind cluster (2026-12-12, `qwen/qwen3.8-flash` on an OpenAI-compatible endpoint, watcher
+Historical record: run once on a kind cluster (2026-12-12, `qwen/qwen3.8-flash` on an OpenAI-compatible endpoint, watcher
 limited to one test namespace). OOMKilled, CrashLoopBackOff, ImagePullBackOff, missing ConfigMap and
 Unschedulable each healed, with live model calls in every run. Unschedulable and CrashLoopBackOff were
 run once, before two fixes (a crash when the agent asked for logs of a container that never started,
 and namespace scoping of the agent's tools); ImagePullBackOff, missing ConfigMap and OOMKilled were
 rerun after them.
 
-Known limits seen in those runs:
+Known limits seen in those 2026-12-12 runs (not re-measured since):
 
 * A watcher pass takes about 1.5 to 5 minutes with the live model (under 1 second offline), because
   healing waits for the LLM.
 * The model's report text can overreach: it suggested a CPU limit or a GitOps PR the fix did not
   involve, and quoted waste figures from the simulated cost model. Treat the applied patch and the
   audit row, not the prose, as the record of what changed.
-* The agent's tools are scoped to the watched namespaces (`HAVCON_WATCH_NAMESPACES`, else all except
-  the protected ones); anything they return is sent to the LLM provider.
+* Namespace scoping (`HAVCON_WATCH_NAMESPACES`, else all except the protected ones) applies to tool
+  calls that take a `namespace` argument; cluster-wide pod, deployment and HPA listings are filtered
+  to in-scope namespaces. The node inventory (`cluster_list_nodes`) and node cost
+  (`cost_node_hourly_cost`) tools take no namespace and, when enabled, can still expose cluster-level
+  data. Anything the tools return is sent to the configured LLM provider.
