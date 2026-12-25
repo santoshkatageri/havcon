@@ -47,7 +47,9 @@ Known limits seen in those 2026-12-12 runs (not re-measured since):
   involve, and quoted waste figures from the simulated cost model. Treat the applied patch and the
   audit row, not the prose, as the record of what changed.
 * Namespace scoping (`HAVCON_WATCH_NAMESPACES`, else all except the protected ones) applies to tool
-  calls that take a `namespace` argument; cluster-wide pod, deployment and HPA listings are filtered
-  to in-scope namespaces. The node inventory (`cluster_list_nodes`) and node cost
-  (`cost_node_hourly_cost`) tools take no namespace and, when enabled, can still expose cluster-level
-  data. Anything the tools return is sent to the configured LLM provider.
+  calls that take a `namespace` argument. Filtering of cluster-wide pod, deployment and HPA listings
+  to in-scope namespaces applies only to the built-in fallback providers. Loaded MCP tools are guarded
+  when their input schema declares a `namespace`; MCP tools without that input pass through this
+  guard, so their cluster-level exposure depends on the tool. The built-in node inventory
+  (`cluster_list_nodes`) and node cost (`cost_node_hourly_cost`) tools take no namespace and, when
+  enabled, can still expose cluster-level data. Anything the tools return is sent to the configured LLM provider.
