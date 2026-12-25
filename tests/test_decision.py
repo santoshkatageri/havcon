@@ -206,7 +206,7 @@ def test_policy_digest_binds_identity_and_freshness():
 
 def test_review_ready_never_approves_or_dispatches():
     assert {f.name for f in dataclasses.fields(Decision)} == {
-        "state", "reasons", "evidence_ids", "policy_digest", "expires_at"}
+        "state", "reasons", "evidence_ids", "policy_digest", "expires_at", "scope", "revision"}
     assert {s.value for s in DecisionState} == {"HOLD", "REVIEW_READY"}
     assert not any(hasattr(release, n) for n in ("approve", "authorize", "dispatch"))
 
