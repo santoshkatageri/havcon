@@ -21,25 +21,56 @@ def github(args: list[str]) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, timeout=90).stdout
 
 
-def _reviewed_pr(run: dict, repo: str) -> str | None:
-    """PR URL only for a same-repository pull_request run of a checked-in workflow at the PR head SHA."""
-    prs = run.get("pull_requests") or []
-    head_repo = (run.get("head_repository") or {}).get("full_name", "")
-    base_repo = (run.get("repository") or {}).get("full_name", "")
-    if (run.get("event") != "pull_request" or len(prs) != 1
-            or not str(run.get("path", "")).startswith(".github/workflows/")
-            or head_repo.lower() != repo.lower() or base_repo.lower() != repo.lower()
-            or (prs[0].get("head") or {}).get("sha") != run["head_sha"]):
-        return None
-    return f"https://github.com/{repo}/pull/{int(prs[0]['number'])}"
+_WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml")
+_NOT_PROMOTED = ("untrusted", None)
+
+
+def canonical_workflow(path: str) -> str:
+    """Exact checked-in workflow file path, e.g. `.github/workflows/deploy.yml`; no traversal or nesting."""
+    if not _WORKFLOW.fullmatch(path) or ".." in path:
+        raise ValueError("Expected --workflow .github/workflows/<name>.yml")
+    return path
+
+
+def _producer(run: dict, repo: str, workflow: str | None) -> tuple[str, str | None]:
+    """("pr", url) for the exact same-repo PR head, ("main", None) for a same-repo main push, else untrusted.
+
+    Trust comes only from the explicitly configured workflow path, never from a path prefix."""
+    head_repo = str((run.get("head_repository") or {}).get("full_name", ""))
+    base_repo = str((run.get("repository") or {}).get("full_name", ""))
+    if (not workflow or run.get("path") != workflow
+            or head_repo.lower() != repo.lower() or base_repo.lower() != repo.lower()):
+        return _NOT_PROMOTED
+    if run.get("event") == "pull_request":
+        prs = run.get("pull_requests") or []
+        if len(prs) != 1 or (prs[0].get("head") or {}).get("sha") != run["head_sha"]:
+            return _NOT_PROMOTED
+        return "pr", f"https://github.com/{repo}/pull/{int(prs[0]['number'])}"
+    if run.get("event") == "push" and run.get("head_branch") == "main":
+        return "main", None
+    return _NOT_PROMOTED
+
+
+def _same_attempt(run: dict, run_id: int, attempt: int) -> bool:
+    try:
+        return int(run["id"]) == run_id and int(run["run_attempt"]) == attempt
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github) -> int:
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_-][\w.-]*", repo):
         raise ValueError("Expected GitHub owner/repository")
     endpoint = f"repos/{repo}/actions/runs"
+    memory = store.read()
+    if memory.github_repo and memory.github_repo.lower() != repo.lower():
+        raise ValueError(f"Workspace memory is bound to {memory.github_repo}, not {repo}")
+    try:  # a hand-edited or legacy setting that is not canonical promotes nothing
+        workflow = canonical_workflow(memory.github_workflow) if memory.github_workflow else None
+    except ValueError:
+        workflow = None
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"{endpoint}?per_page=100"]))
-    seen = set(store.read().executions)
+    seen = set(memory.executions)
     added = 0
     for page in pages:
         for latest in page["workflow_runs"]:
@@ -50,12 +81,16 @@ def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github)
                     continue
                 run = latest if attempt == latest["run_attempt"] else json.loads(
                     gh(["api", f"{endpoint}/{run_id}/attempts/{attempt}"]))
+                if not _same_attempt(run, run_id, attempt):
+                    continue  # wrong payload: store nothing, so a later exact payload still imports this key
                 if run["status"] != "completed" or not run.get("conclusion"):
                     continue
                 conclusion = run["conclusion"]
                 reward = {"success": 1, "failure": -1, "timed_out": -1}.get(conclusion, 0)
+                kind, pr_url = _producer(run, repo, workflow)
+                trusted = kind != "untrusted"
                 rule = None
-                if reward < 0:
+                if reward < 0 and trusted:  # untrusted sources are audit counts only: no log fetch
                     args = ["run", "view", str(run_id), "--repo", repo, "--attempt", str(attempt), "--log-failed"]
                     try:
                         logs = gh(args)
@@ -64,17 +99,15 @@ def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github)
                         logs = ""
                     rule = next((text for signature, text in _RULES.items() if signature in logs),
                                 "Review the failed workflow step and reproduce it before retrying.")
-                pr_url = _reviewed_pr(run, repo)
-                record = Execution(pr_url=pr_url, head_sha=run["head_sha"], workflow=run["path"], conclusion=conclusion,
-                                   completed_at=run["updated_at"], reward=reward, lesson=rule)
+                record = Execution(pr_url=pr_url, head_sha=run["head_sha"], workflow=str(run["path"]),
+                                   conclusion=conclusion, completed_at=run["updated_at"], reward=reward,
+                                   lesson=rule, trusted=trusted)
                 with store.transaction() as memory:
                     if key in memory.executions:
                         continue
                     memory.executions[key] = record
                     if rule:
-                        paths = [record.workflow]
-                        if record.workflow.startswith(".github/workflows/deploy"):
-                            paths.append("deploy")
+                        paths = [record.workflow] + (["deploy"] if kind == "main" else [])
                         reinforce(memory, rule, paths, key, record.completed_at)
                     added += 1
                 seen.add(key)

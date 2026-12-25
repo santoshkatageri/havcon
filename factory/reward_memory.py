@@ -75,10 +75,12 @@ class Execution(BaseModel):
     reward: int = Field(ge=-1, le=1)
     completed_at: datetime
     lesson: str | None = None
+    trusted: bool = False  # produced by the configured workflow; legacy records stay audit-only
 
 
 class RlMemory(BaseModel):
     github_repo: str | None = None
+    github_workflow: str | None = None  # only this checked-in workflow may promote lessons or routing
     executions: dict[str, Execution] = Field(default_factory=dict)
     trajectories: list[TrajectoryRecord] = Field(default_factory=list)
     lessons: list[ReflexionLesson] = Field(default_factory=list)
@@ -142,7 +144,7 @@ def routing_rewards(memory: RlMemory) -> dict[str, float]:
     """Blend local evidence with mean CI reward only for the same PR and exact commit."""
     signals: dict[tuple[str, str], list[int]] = {}
     for event in memory.executions.values():
-        if event.pr_url and event.reward:
+        if event.trusted and event.pr_url and event.reward:
             signals.setdefault((event.pr_url, event.head_sha), []).append(event.reward)
     return {f"{url}@{sha}": sum(values) / len(values) for (url, sha), values in signals.items()}
 

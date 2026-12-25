@@ -2,12 +2,14 @@
 
 import json
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from factory.execution_feedback import sync
 from factory.reward_memory import (
+    Execution,
     JsonRewardStore,
     TrajectoryRecord,
     recommend_pair,
@@ -22,17 +24,27 @@ LIST = ["api", "--paginate", "--slurp", f"{RUNS}?per_page=100"]
 FIRST = ["api", f"{RUNS}/123/attempts/1"]
 LOG = ["run", "view", "123", "--repo", REPO, "--attempt", "1", "--log-failed"]
 SHA = "a" * 40
+WORKFLOW = ".github/workflows/deploy-cloudrun.yml"
+
+
+def configured(tmp_path: Path, workflow: str | None = WORKFLOW) -> JsonRewardStore:
+    store = JsonRewardStore(WorkspaceSpec(repo="project", base_dir=tmp_path))
+    with store.transaction() as memory:
+        memory.github_repo, memory.github_workflow = REPO, workflow
+    return store
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> JsonRewardStore:
-    return JsonRewardStore(WorkspaceSpec(repo="project", base_dir=tmp_path))
+    return configured(tmp_path)
 
 
 def run(number: int, attempt: int, conclusion: str | None) -> dict:
-    return {"id": number, "run_attempt": attempt, "path": ".github/workflows/deploy-cloudrun.yml",
+    """Whole trusted producer: configured workflow, same-repo reviewed push to main."""
+    return {"id": number, "run_attempt": attempt, "path": WORKFLOW,
             "head_sha": SHA, "status": "completed" if conclusion else "in_progress",
-            "conclusion": conclusion, "updated_at": "2026-12-01T00:00:00Z", "event": "push"}
+            "conclusion": conclusion, "updated_at": "2026-12-01T00:00:00Z", "event": "push",
+            "head_branch": "main", "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
 
 
 def gh(args: list[str], signature: str = "Permission 'run.services.create' denied") -> str:
@@ -109,6 +121,8 @@ def test_only_exact_pr_and_commit_affect_routing(store):
         pr_run(203, event="pull_request_target"),
         pr_run(204, pull_requests=[{"number": 5, "head": {"sha": SHA}}, {"number": 6, "head": {"sha": SHA}}]),
         pr_run(205, path="dynamic/codeql"),
+        pr_run(206, path=".github/workflows/other.yml"),
+        pr_run(207, path=f"{WORKFLOW}/../other.yml"),
     ]
 
     def ci(runs: list[dict]):
@@ -135,6 +149,86 @@ def test_legacy_memory_without_executions_loads(store: JsonRewardStore) -> None:
     assert sync(store, REPO, gh) == 3
     memory = store.read()
     assert memory.lessons[0].rule == "[scope] keep paths" and len(memory.executions) == 3
+    assert len(memory.lessons) == 1  # no configured workflow: audit counts only
+
+
+def test_legacy_pr_records_do_not_route(store: JsonRewardStore) -> None:
+    from factory.reward_memory import routing_rewards
+    with store.transaction() as memory:
+        memory.executions["old"] = Execution(head_sha=SHA, workflow=WORKFLOW, conclusion="failure", reward=-1,
+                                             completed_at=datetime(2026, 1, 1, tzinfo=UTC),
+                                             pr_url=f"https://github.com/{REPO}/pull/5")
+    assert routing_rewards(store.read()) == {}
+
+
+def test_bound_memory_rejects_other_repo_before_gh(store: JsonRewardStore) -> None:
+    def never(args: list[str]) -> str:
+        raise AssertionError(args)
+
+    with pytest.raises(ValueError, match="bound"):
+        sync(store, "other/project", never)
+    assert not store.read().executions
+
+
+@pytest.mark.parametrize("bad", [{"id": 999}, {"run_attempt": 2}, {"id": None}])
+def test_mismatched_attempt_payload_is_skipped_then_resumes(store: JsonRewardStore, bad: dict) -> None:
+    logs = []
+
+    def wrong(args: list[str]) -> str:
+        if args == FIRST:
+            return json.dumps({**run(123, 1, "failure"), **bad})
+        logs.append(args)
+        return gh(args)
+
+    assert sync(store, REPO, wrong) == 2
+    memory = store.read()
+    assert f"{REPO}:123:1" not in memory.executions and not memory.lessons
+    assert LOG not in logs  # no failed-log fetch for an unverified payload
+    assert sync(store, REPO, gh) == 1
+    assert store.read().executions[f"{REPO}:123:1"].reward == -1 and top_lessons(store, ["deploy/"])
+
+
+@pytest.mark.parametrize("workflow", [None, ".github/workflows/other.yml"])
+def test_unapproved_workflow_never_promotes(tmp_path: Path, workflow: str | None) -> None:
+    from factory.reward_memory import routing_rewards
+    store = configured(tmp_path, workflow)
+    record_trajectory(store, TrajectoryRecord(
+        slice_id="a", builder="a", enforcer="r", verified_head_sha=SHA, reward=0.9, owned_paths=["x"],
+        tokens_used=100, rtie_rounds=1, pr_url=f"https://github.com/{REPO}/pull/5"))
+    pr = dict(run(123, 1, "failure"), event="pull_request", pull_requests=[{"number": 5, "head": {"sha": SHA}}])
+
+    def fake(args: list[str]) -> str:
+        if args == LIST:
+            return json.dumps([{"workflow_runs": [pr, run(456, 1, "failure")]}])
+        raise AssertionError(args)  # no log fetch for untrusted sources
+
+    assert sync(store, REPO, fake) == 2
+    memory = store.read()
+    assert not memory.lessons and routing_rewards(memory) == {}
+    assert all(not x.trusted and x.lesson is None for x in memory.executions.values())
+
+
+def test_push_off_main_is_audit_only(store: JsonRewardStore) -> None:
+    def fake(args: list[str]) -> str:
+        if args == LIST:
+            return json.dumps([{"workflow_runs": [dict(run(1, 1, "failure"), head_branch="feature")]}])
+        raise AssertionError(args)
+
+    assert sync(store, REPO, fake) == 1 and not store.read().lessons
+
+
+def test_cli_workflow_binding(tmp_path, monkeypatch):
+    from factory import cli
+
+    args = ["--base-dir", str(tmp_path), "--repo", "project", "rl-sync", "--github", REPO]
+    store = JsonRewardStore(WorkspaceSpec(repo="project", base_dir=tmp_path))
+    monkeypatch.setattr(cli.execution_feedback, "sync", lambda s, repo: 0)
+    for bad in ["deploy.yml", ".github/workflows/../x.yml", ".github/workflows/a/b.yml", ".github/workflows/.x.yml"]:
+        assert cli.main([*args, "--workflow", bad]) == 1 and not store.path.exists()
+    assert cli.main(args) == 0 and store.read().github_workflow is None
+    assert cli.main([*args, "--workflow", WORKFLOW]) == 0
+    assert cli.main([*args, "--workflow", ".github/workflows/other.yml"]) == 1
+    assert cli.main(args) == 0 and store.read().github_workflow == WORKFLOW
 
 
 def test_cli_auto_refresh_and_offline_fallback(tmp_path, monkeypatch, capsys):

@@ -138,13 +138,17 @@ def cmd_rl_sync(args: argparse.Namespace, wm: WorktreeMap) -> int:
     requested = (args.github or "").strip()
     if requested and not re.fullmatch(_GITHUB_REPO, requested):
         raise ValueError("Expected GitHub OWNER/REPO")
+    workflow = execution_feedback.canonical_workflow(args.workflow) if args.workflow else None
     if not requested and not (store.path.exists() and store.read().github_repo):
         raise ValueError("Configure rl-sync --github OWNER/REPO first")  # no write: stays unconfigured
     with store.transaction() as memory:  # claim or verify under the lock before any gh call
         bound = memory.github_repo
         if bound and requested and bound.lower() != requested.lower():  # GitHub names are case-insensitive
             raise ValueError("Use a separate workspace for a different repository")
+        if workflow and memory.github_workflow and memory.github_workflow != workflow:
+            raise ValueError("Use a separate workspace for a different trusted workflow")
         repo = memory.github_repo = bound or requested
+        memory.github_workflow = memory.github_workflow or workflow
     added = execution_feedback.sync(store, repo)
     _emit(args, {"repo": repo, "added": added}, f"{repo}: {added} new workflow attempts")
     return 0
@@ -221,6 +225,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync = sub.add_parser("rl-sync", help="import GitHub Actions attempts and enable refresh before factory runs")
     sync.add_argument("--github", metavar="OWNER/REPO")
+    sync.add_argument("--workflow", metavar=".github/workflows/NAME.yml",
+                      help="only this workflow's attempts become lessons or routing rewards")
     sync.set_defaults(func=cmd_rl_sync)
 
     rl = sub.add_parser("rl-report", help="mean reward per harness pair and top lessons")
