@@ -16,7 +16,7 @@ from src.providers.factory import get_cluster_provider
 logger = logging.getLogger(__name__)
 
 # A running pod must stay unready this long before it counts as ReadinessProbeFailing.
-READINESS_GRACE_SECONDS = 120
+READINESS_GRACE_SECONDS = 180
 
 
 @dataclass(frozen=True)
@@ -49,16 +49,18 @@ class CrashWatcher:
                 and pod.age_seconds > READINESS_GRACE_SECONDS
                 and any(not cs.ready for cs in statuses)
             )
+            # Classify only the current state: last_terminated_reason is history, and a
+            # recovered (Running, ready) pod with a past OOMKilled is not an incident.
             raw = pick_reason(
                 pod.reason,
-                [r for cs in statuses for r in (cs.reason, cs.last_terminated_reason) if r],
+                [cs.reason for cs in statuses if cs.reason],
                 ready_failing,
             )
             if not raw:
                 continue
             reason = canonical_reason(raw)
             container = next(
-                (cs.name for cs in statuses if raw in (cs.reason, cs.last_terminated_reason)),
+                (cs.name for cs in statuses if cs.reason == raw),
                 next((cs.name for cs in statuses if not cs.ready), ""),
             )
             incidents.setdefault(
@@ -100,8 +102,9 @@ async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None, llm=
     outcomes = []
     for incident in incidents:
         p = propose(incident, cluster)
+        status = "awaiting approval" if p.path == "approval" else "manual investigation required"
         try:
-            post_proposal(p.slack_blocks, f"Havcon: {incident.reason} on {incident.namespace}/{incident.workload} (awaiting approval)")
+            post_proposal(p.slack_blocks, f"Havcon: {incident.reason} on {incident.namespace}/{incident.workload} ({status})")
         except Exception as exc:  # noqa: BLE001 - Slack is best-effort; the proposal is already queued and audited
             logger.warning("posting proposal #%s failed (%s)", p.msg_id, type(exc).__name__)
         recorded = record(p)
@@ -119,7 +122,9 @@ async def run_watcher_once(graph=None, watcher: CrashWatcher | None = None, llm=
                 "remediation": p.remediation,
                 "slack_blocks": p.slack_blocks,
                 "auto_healed": False,
-                "policy_note": "queued for human approval and GitOps PR",
+                "policy_note": (
+                    "queued for human approval and GitOps PR" if p.path == "approval" else "manual investigation required"
+                ),
                 "outcome": o,
                 "report": r,
             },

@@ -2,8 +2,8 @@
 
 The call happens after the proposal was queued and audited. The model only sees a bounded,
 redacted summary of the incident, the code-decided plan and its status: no raw pod logs, no
-event messages and no extra cluster reads. Its output is text for Slack only; it is never parsed
-into an action. Offline (no LLM configured) or on any failure, a deterministic report is used.
+event messages and no extra cluster reads. Its output is plain text returned to the caller
+(the watcher CLI prints it); it is not posted to Slack and is never parsed into an action. Offline (no LLM configured) or on any failure, a deterministic report is used.
 """
 from __future__ import annotations
 

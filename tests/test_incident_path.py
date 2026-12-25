@@ -278,9 +278,15 @@ async def test_slack_failure_does_not_block_record_or_report(monkeypatch, no_mut
 
 @pytest.mark.asyncio
 async def test_incident_without_automatic_fix_is_recorded_as_manual(no_mutation):
-    await _run(ReadOnlyCluster(), reason="ReadinessProbeFailing")
+    with patch("src.workflows.watcher.post_proposal") as post:
+        out, _ = await _run(ReadOnlyCluster(), reason="ReadinessProbeFailing")
     o = _outcome()
     assert o["path"] == "manual" and o["remediator"] == "manual" and o["verify"] == "not_applicable"
+    note = out[0]["outcome"]["policy_note"]
+    assert note == "manual investigation required"
+    assert "approval" not in note and "GitOps" not in note
+    text = post.call_args.args[1]
+    assert "manual investigation required" in text and "awaiting approval" not in text
 
 
 # -------------------------------------------------------- redaction
@@ -349,13 +355,23 @@ def test_scan_filters_watched_namespaces_exactly(monkeypatch):
     assert [i.namespace for i in found] == [NS]
 
 
-def test_scan_uses_canonical_prioritised_reason_and_terminated_reason(monkeypatch):
+def test_scan_uses_canonical_prioritised_current_reason(monkeypatch):
     pull = _crash(NS, "a", reason="ErrImagePull")
-    flap = PodRecord(NS, "b-1", "b", "Running", "CrashLoopBackOff",
+    # The current reason decides; last_terminated_reason is history and is not consulted.
+    flap = PodRecord(NS, "b-1", "b", "Running", "",
                      [ContainerStatusRecord("b", 4, "CrashLoopBackOff", last_terminated_reason="OOMKilled", ready=False)])
-    found = {i.workload: i for i in _scan(monkeypatch, [pull, flap])}
+    oom = _crash(NS, "c", reason="OOMKilled")
+    found = {i.workload: i for i in _scan(monkeypatch, [pull, flap, oom])}
     assert found["a"].reason == "ImagePullBackOff" and found["a"].container == "a"
-    assert found["b"].reason == "OOMKilled" and found["b"].container == "b"
+    assert found["b"].reason == "CrashLoopBackOff" and found["b"].container == "b"
+    assert found["c"].reason == "OOMKilled" and found["c"].container == "c"
+
+
+def test_scan_ignores_healthy_pod_recovered_from_past_oomkill(monkeypatch):
+    recovered = PodRecord(NS, "r-1", "r", "Running", "",
+                          [ContainerStatusRecord("r", 2, "", last_terminated_reason="OOMKilled", ready=True)],
+                          age_seconds=3600)
+    assert _scan(monkeypatch, [recovered]) == []
 
 
 def test_scan_readiness_needs_the_grace_period(monkeypatch):
