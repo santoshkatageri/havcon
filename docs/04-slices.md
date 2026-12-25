@@ -1,6 +1,6 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline and runner are done. Delegate is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify delegate before considering any later work.
+Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline, runner and delegate are done. View is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify view before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
@@ -48,14 +48,14 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 ### delegate: Delegate a pinned operation
 - owned_paths: src/services/delegation.py, src/adapters/operations.py, tests/test_delegate.py
 - depends_on: grant
-- status: queued
+- status: done
 - goal: Use only a fake operations adapter and authorized immutable workflow references. Test that a lost acknowledgement triggers lookup by idempotency key, produces one job, and rejects an untrusted wrapper or expired grant before dispatch. Run python -m pytest -q tests/test_delegate.py.
 - Acceptance: `python -m pytest -q tests/test_delegate.py`. A replay creates one external job. An untrusted wrapper obtains no deployment grant.
 
 ### view: Show evidence in the first Havcon UI
 - owned_paths: frontend/src/releases/, tests/test_view.py
 - depends_on: timeline
-- status: blocked
+- status: queued
 - goal: Render the read-only timeline using the existing API contract and offline fixtures. Show revision, target, attempt history and hold reasons. Verify empty, denied and stale states, accessible evidence links and no release control. Use a local browser fixture with no external calls. Run python -m pytest -q tests/test_view.py.
 - Acceptance: `python -m pytest -q tests/test_view.py`. The browser shows the affected target, commit, hold reason and accessible evidence links. No deploy button is enabled.
 
