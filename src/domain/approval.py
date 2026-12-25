@@ -156,12 +156,18 @@ class ApprovalVerifier:
     clock: Callable[[], datetime]
     _consumed: set[UUID] = field(default_factory=set, init=False, repr=False)
     _outcomes: list[AuthorizationOutcome] = field(default_factory=list, init=False, repr=False)
+    _issued: dict[UUID, Grant] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     @property
     def outcomes(self) -> tuple[AuthorizationOutcome, ...]:
         with self._lock:
             return tuple(self._outcomes)
+
+    def is_issued(self, grant: Grant) -> bool:
+        """True only for the exact, complete Grant this verifier issued."""
+        with self._lock:
+            return isinstance(grant, Grant) and self._issued.get(grant.grant_id) == grant
 
     def _record(self, request: ApprovalRequest, reviewer: ReviewerContext, result: str) -> None:
         outcome = AuthorizationOutcome(
@@ -210,10 +216,12 @@ class ApprovalVerifier:
         expires_at = min(request.expires_at, approval.expires_at, decision.expires_at)
         if now >= expires_at:
             raise ApprovalExpired("approval window has closed")
+        grant = Grant(uuid5(_GRANT_NAMESPACE, f"{request.id}:{reviewer.principal_id}"), request.id,
+                      request.scope, request.revision, request.action, request.actor_id,
+                      reviewer.principal_id, expires_at, request.decision_digest, request.policy_digest)
         with self._lock:
             if request.id in self._consumed:
                 raise ApprovalReplayed("request already consumed")
             self._consumed.add(request.id)
-        return Grant(uuid5(_GRANT_NAMESPACE, f"{request.id}:{reviewer.principal_id}"), request.id,
-                     request.scope, request.revision, request.action, request.actor_id,
-                     reviewer.principal_id, expires_at, request.decision_digest, request.policy_digest)
+            self._issued[grant.grant_id] = grant
+        return grant
