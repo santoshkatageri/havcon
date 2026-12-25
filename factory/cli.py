@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -13,11 +14,15 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from factory import rtie, run
+from factory import execution_feedback, rtie, run
 from factory.overnight import parse_slices, run_overnight, select_queue
-from factory.reward_memory import JsonRewardStore, RewardStore, recommend_pair, top_lessons
+from factory.reward_memory import (
+    JsonRewardStore, RewardStore, effective_reward, recommend_pair, routing_rewards, top_lessons,
+)
 from factory.run import RunConfig, SliceSpec
 from factory.worktree_map import SliceRecord, WorkspaceSpec, WorktreeMap, WorktreeMapError
+
+_GITHUB_REPO = r"[A-Za-z0-9-]+/[A-Za-z0-9_-][\w.-]*"  # same shape execution_feedback.sync accepts
 
 
 def _base_dir() -> Path:
@@ -128,16 +133,38 @@ def cmd_overnight(args: argparse.Namespace, wm: WorktreeMap) -> int:
     return 0 if report.halted is None and all(o.ok for o in report.outcomes) else 1
 
 
+def cmd_rl_sync(args: argparse.Namespace, wm: WorktreeMap) -> int:
+    store = JsonRewardStore(wm.spec)
+    requested = (args.github or "").strip()
+    if requested and not re.fullmatch(_GITHUB_REPO, requested):
+        raise ValueError("Expected GitHub OWNER/REPO")
+    if not requested and not (store.path.exists() and store.read().github_repo):
+        raise ValueError("Configure rl-sync --github OWNER/REPO first")  # no write: stays unconfigured
+    with store.transaction() as memory:  # claim or verify under the lock before any gh call
+        bound = memory.github_repo
+        if bound and requested and bound.lower() != requested.lower():  # GitHub names are case-insensitive
+            raise ValueError("Use a separate workspace for a different repository")
+        repo = memory.github_repo = bound or requested
+    added = execution_feedback.sync(store, repo)
+    _emit(args, {"repo": repo, "added": added}, f"{repo}: {added} new workflow attempts")
+    return 0
+
+
 def cmd_rl_report(args: argparse.Namespace, wm: WorktreeMap) -> int:
     memory = JsonRewardStore(wm.spec).read()
     rewards: dict[str, list[float]] = {}
+    signals = routing_rewards(memory)
     for t in memory.trajectories:
-        rewards.setdefault(f"{t.builder}->{t.enforcer}", []).append(t.reward)
+        rewards.setdefault(f"{t.builder}->{t.enforcer}", []).append(effective_reward(t, signals))
     pairs = {k: {"runs": len(v), "mean_reward": round(sum(v) / len(v), 4)} for k, v in sorted(rewards.items())}
     lessons = sorted(memory.lessons, key=lambda x: (-x.hits, x.rule))[: args.limit]
     lines = [f"{k}: {v['runs']} runs, mean reward {v['mean_reward']:+.3f}" for k, v in pairs.items()]
     lines += [f"  lesson x{x.hits}: {x.rule} ({', '.join(x.owned_paths)})" for x in lessons]
-    _emit(args, {"pairs": pairs, "lessons": [x.model_dump(mode="json") for x in lessons]},
+    attempts = list(memory.executions.values())
+    outcomes = {name: sum(x.conclusion == name for x in attempts) for name in sorted({x.conclusion for x in attempts})}
+    if attempts:
+        lines.append(f"GitHub: {len(attempts)} attempts {outcomes}")
+    _emit(args, {"outcomes": outcomes, "pairs": pairs, "lessons": [x.model_dump(mode="json") for x in lessons]},
           "\n".join(lines) or "no trajectories yet")
     return 0
 
@@ -192,6 +219,10 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("--dry-run", action="store_true", help="stop at the ship gate: no push, no PR")
         cmd.set_defaults(func=func)
 
+    sync = sub.add_parser("rl-sync", help="import GitHub Actions attempts and enable refresh before factory runs")
+    sync.add_argument("--github", metavar="OWNER/REPO")
+    sync.set_defaults(func=cmd_rl_sync)
+
     rl = sub.add_parser("rl-report", help="mean reward per harness pair and top lessons")
     rl.add_argument("--limit", type=int, default=5)
     rl.set_defaults(func=cmd_rl_report)
@@ -203,11 +234,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         base_dir = (args.base_dir or _base_dir()).resolve()
         wm = WorktreeMap(WorkspaceSpec(repo=args.repo or base_dir.name, base_dir=base_dir))
+        if args.command in {"isolate", "run", "overnight", "rl-report"}:
+            store = JsonRewardStore(wm.spec)
+            if store.path.exists() and (repo := store.read().github_repo):
+                try:
+                    execution_feedback.sync(store, repo)
+                except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                    print(f"GitHub sync unavailable ({type(exc).__name__}), using saved lessons", file=sys.stderr)
         return int(args.func(args, wm))
     except (WorktreeMapError, rtie.IntegrityGateError, ValueError, OSError) as exc:
         _emit(args, {"error": type(exc).__name__, "message": str(exc)}, f"error: {exc}")
         return 1
+    except subprocess.TimeoutExpired:
+        _emit(args, {"error": "timeout"}, "GitHub sync timed out, retry rl-sync")
+        return 1
     except subprocess.CalledProcessError as exc:
+        if exc.cmd[0] == "gh":
+            _emit(args, {"error": "GitHubError"}, "GitHub sync failed, check gh access and retry rl-sync")
+            return 1
         message = f"git {' '.join(exc.cmd[1:])}: {(exc.stderr or '').strip()}"
         _emit(args, {"error": "GitError", "message": message}, f"error: {message}")
         return 1
