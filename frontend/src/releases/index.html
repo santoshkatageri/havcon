@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Havcon · Release timeline</title>
+  <link rel="stylesheet" href="timeline.css">
+  <script src="timeline.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to timeline</a>
+  <header class="bar">
+    <h1>Release timeline</h1>
+    <p class="readonly" id="readonly-note">Read-only view. This page has no approval, dispatch or deploy controls.</p>
+  </header>
+  <main id="main" tabindex="-1">
+    <form id="lookup" class="lookup" method="get" action="" aria-describedby="readonly-note">
+      <label>Project ID
+        <input id="project" name="project" required autocomplete="off" spellcheck="false"
+               pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}">
+      </label>
+      <label>Release ID
+        <input id="release" name="release" required autocomplete="off" spellcheck="false" maxlength="200">
+      </label>
+      <button type="submit" id="lookup-submit">Show timeline</button>
+    </form>
+    <div id="status" class="status" role="status" aria-live="polite" data-state="idle">Enter a project and release.</div>
+    <section id="release-content" aria-labelledby="release-title" hidden></section>
+  </main>
+</body>
+</html>
