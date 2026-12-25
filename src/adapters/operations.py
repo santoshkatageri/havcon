@@ -86,9 +86,16 @@ class OperationsAdapter(Protocol):
     def lookup(self, idempotency_key: str) -> ExternalJob | None: ...
 
 
+class IdempotencyConflict(OperationsError):
+    """A different JobSpec already holds this idempotency key; nothing was submitted."""
+
+
 @dataclass
 class FakeOperationsAdapter:
-    """Deliberately non-deduplicating: every accepted submit creates a new job, so duplicates are visible."""
+    """Atomically idempotent by key: one job per key, shared by every caller of this adapter instance.
+
+    A matching resubmit returns the existing run ID; a different spec under a used key is rejected.
+    """
     drop_ack: int = 0  # next N accepted submits lose their acknowledgement
     fail_submit: int = 0  # next N submits fail before acceptance
     fail_lookup: int = 0  # next N lookups fail
@@ -103,8 +110,12 @@ class FakeOperationsAdapter:
             if self.fail_submit:
                 self.fail_submit -= 1
                 raise ExecutorUnavailable("executor unreachable")
-            job = ExternalJob(f"run-{uuid5(_JOB_NAMESPACE, f'{spec.idempotency_key}:{len(self.jobs)}')}", spec)
-            self.jobs.append(job)
+            job = self._find(spec.idempotency_key)
+            if job is None:
+                job = ExternalJob(f"run-{uuid5(_JOB_NAMESPACE, spec.idempotency_key)}", spec)
+                self.jobs.append(job)
+            elif job.spec != spec:
+                raise IdempotencyConflict("idempotency key is bound to a different job spec")
             if self.drop_ack:
                 self.drop_ack -= 1
                 raise AckLost("acknowledgement lost")
@@ -116,5 +127,7 @@ class FakeOperationsAdapter:
             if self.fail_lookup:
                 self.fail_lookup -= 1
                 raise ExecutorUnavailable("lookup unavailable")
-            matches = [j for j in self.jobs if j.spec.idempotency_key == idempotency_key]
-            return matches[0] if matches else None
+            return self._find(idempotency_key)
+
+    def _find(self, idempotency_key: str) -> ExternalJob | None:  # caller holds _lock
+        return next((j for j in self.jobs if j.spec.idempotency_key == idempotency_key), None)

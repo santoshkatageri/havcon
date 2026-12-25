@@ -1,6 +1,8 @@
 """Offline proof for pinned operation delegation. Fake clock, fake executor, synthetic fixtures only."""
 
 import dataclasses
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -8,6 +10,7 @@ import pytest
 
 from src.adapters.operations import (
     FakeOperationsAdapter,
+    IdempotencyConflict,
     PinnedWorkflows,
     UntrustedWrapper,
     WorkflowRef,
@@ -40,7 +43,8 @@ PLAN = b'{"resource":"payments-api","replicas":3}\n'
 REV = Revision("a" * 40, "b" * 40, "sha256:" + "1" * 64, sha256_digest(PLAN))
 POLICY = "sha256:" + "9" * 64
 REQ_ID = UUID("44444444-4444-4444-8444-444444444444")
-PINNED = WorkflowRef("ship-boring-ops", "terraform-apply", "c" * 40)
+PINNED = WorkflowRef("ship-boring-ops", "terraform-apply", REV.ops_sha)  # pipelines live in the ops repo
+MOVED = WorkflowRef("ship-boring-ops", "terraform-apply-v2", REV.ops_sha)  # reconfigured pin, same revision
 
 
 def make_grant(verifier, request_id=REQ_ID, scope=SCOPE):
@@ -90,6 +94,59 @@ def test_key_is_stable_and_scoped():
     assert idempotency_key(a) != idempotency_key(DelegationRequest(g2.request_id, g2, PINNED, "bob"))
     assert idempotency_key(a) != idempotency_key(
         DelegationRequest(REQ_ID, dataclasses.replace(g, scope=OTHER), PINNED, "bob"))
+    assert idempotency_key(a) == idempotency_key(dataclasses.replace(a, workflow=MOVED))  # config-independent
+
+
+def test_concurrent_delegators_share_one_job(env):
+    clock, verifier, adapter, _, req = env
+    barrier, seen, lookup = threading.Barrier(2, timeout=5), set(), adapter.lookup
+
+    def racing_lookup(key):  # both pre-submit lookups confirm absence before either submits
+        if threading.get_ident() not in seen:
+            seen.add(threading.get_ident())
+            result = lookup(key)
+            barrier.wait()
+            return result
+        return lookup(key)
+    adapter.lookup = racing_lookup
+    a, b = (Delegator(lambda: clock[0], verifier, PinnedWorkflows({(SCOPE, "deploy"): PINNED}), adapter)
+            for _ in range(2))
+    with ThreadPoolExecutor(2) as pool:
+        outs = [f.result() for f in [pool.submit(d.delegate, req, PLAN) for d in (a, b)]]
+    assert adapter.submit_calls == 2 and len(adapter.jobs) == 1
+    assert outs[0] == outs[1] and outs[0].run_id == adapter.jobs[0].run_id
+
+
+def test_changed_pinned_ref_cannot_open_second_job_for_used_grant(env):
+    clock, verifier, adapter, delegator, req = env
+    first = delegator.delegate(req, PLAN)
+    moved = PinnedWorkflows({(SCOPE, "deploy"): MOVED})
+    delegator.workflows = moved  # same instance: cached spec conflicts, held
+    with pytest.raises(OutcomeUnknown):
+        delegator.delegate(dataclasses.replace(req, workflow=MOVED), PLAN)
+    fresh = Delegator(lambda: clock[0], verifier, moved, adapter)  # restart: executor spec conflicts, held
+    with pytest.raises(OutcomeUnknown):
+        fresh.delegate(dataclasses.replace(req, workflow=MOVED), PLAN)
+    assert adapter.submit_calls == 1 and len(adapter.jobs) == 1 and adapter.jobs[0].run_id == first.run_id
+
+
+def test_fake_adapter_submit_is_idempotent_by_key(env):
+    _, _, adapter, delegator, req = env
+    out = delegator.delegate(req, PLAN)
+    spec = adapter.jobs[0].spec
+    assert adapter.submit(spec) == out.run_id
+    with pytest.raises(IdempotencyConflict):
+        adapter.submit(dataclasses.replace(spec, workflow=MOVED))
+    assert len(adapter.jobs) == 1
+
+
+def test_workflow_commit_must_be_approved_ops_revision(env):
+    clock, verifier, adapter, _, req = env
+    stale = WorkflowRef("ship-boring-ops", "terraform-apply", "c" * 40)
+    delegator = Delegator(lambda: clock[0], verifier, PinnedWorkflows({(SCOPE, "deploy"): stale}), adapter)
+    with pytest.raises(UntrustedWrapper):
+        delegator.delegate(dataclasses.replace(req, workflow=stale), PLAN)
+    assert adapter.submit_calls == 0 and adapter.lookup_calls == 0
 
 
 def test_lost_ack_reconciles_by_lookup_without_duplicate(env):
@@ -153,7 +210,7 @@ def test_pinned_mapping_is_snapshotted(env):
     clock, verifier, adapter, _, req = env
     allowed = {(SCOPE, "deploy"): PINNED}
     delegator = Delegator(lambda: clock[0], verifier, PinnedWorkflows(allowed), adapter)
-    evil = WorkflowRef("evil-wrapper", "terraform-apply", "c" * 40)
+    evil = WorkflowRef("evil-wrapper", "terraform-apply", REV.ops_sha)
     allowed[(SCOPE, "deploy")] = evil
     with pytest.raises(UntrustedWrapper):
         delegator.delegate(dataclasses.replace(req, workflow=evil), PLAN)
@@ -184,8 +241,8 @@ def test_mismatched_job_under_key_is_outcome_unknown(env):
 
 
 @pytest.mark.parametrize("workflow", [
-    WorkflowRef("evil-wrapper", "terraform-apply", "c" * 40),
-    WorkflowRef("ship-boring-ops", "terraform-destroy", "c" * 40),
+    WorkflowRef("evil-wrapper", "terraform-apply", REV.ops_sha),
+    WorkflowRef("ship-boring-ops", "terraform-destroy", REV.ops_sha),
     WorkflowRef("ship-boring-ops", "terraform-apply", "d" * 40),
 ])
 def test_untrusted_wrapper_gets_no_dispatch(env, workflow):

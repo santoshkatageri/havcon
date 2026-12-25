@@ -20,6 +20,7 @@ from src.adapters.operations import (
     OperationsAdapter,
     OperationsError,
     PinnedWorkflows,
+    UntrustedWrapper,
     WorkflowRef,
 )
 from src.domain.approval import ApprovalExpired, ApprovalVerifier, Grant, subject_digest
@@ -63,12 +64,15 @@ class _State(Enum):
 
 
 def idempotency_key(request: DelegationRequest) -> str:
+    """Stable per approved operation: verified grant/request identity, scope, revision and action only.
+
+    Deliberately excludes the workflow reference, so changing pinned configuration cannot mint a fresh
+    key (and thus a second job) for a grant that was already used.
+    """
     g = request.grant
     return sha256_digest(json.dumps({
-        "request_id": str(request.request_id), "grant_id": str(g.grant_id),
+        "request_id": str(g.request_id), "grant_id": str(g.grant_id),
         "subject": subject_digest(g.scope, g.revision), "action": g.action, "actor_id": g.actor_id,
-        "wrapper": request.workflow.wrapper, "workflow_id": request.workflow.workflow_id,
-        "commit_sha": request.workflow.commit_sha,
     }, sort_keys=True).encode())
 
 
@@ -85,14 +89,17 @@ class Delegator:
     workflows: PinnedWorkflows  # authorized configuration, never from the request
     adapter: OperationsAdapter
     _bound: dict[UUID, UUID] = field(default_factory=dict, init=False, repr=False)  # grant_id -> request_id
-    _state: dict[str, tuple[_State, str | None]] = field(default_factory=dict, init=False, repr=False)
+    _state: dict[str, tuple[_State, JobSpec, str | None]] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def delegate(self, request: DelegationRequest, plan_bytes: bytes) -> Delegated:
-        with self._lock:  # serialises one key end-to-end; the fake adapter never blocks
+        # Serialises this instance only; cross-instance atomicity is the adapter's idempotent submit.
+        with self._lock:
             spec = self._authorize(request, plan_bytes)
             key = spec.idempotency_key
-            state, run_id = self._state.get(key, (None, None))
+            state, cached, run_id = self._state.get(key, (None, None, None))
+            if cached is not None and cached != spec:
+                raise OutcomeUnknown("key is held by a different job spec; refusing to dispatch")
             if state is _State.DONE and run_id is not None:
                 return Delegated(request.request_id, key, run_id)
             if state is None and _utc(self.clock()) >= request.grant.expires_at:
@@ -104,7 +111,7 @@ class Delegator:
                 return found
             if _utc(self.clock()) >= request.grant.expires_at:
                 raise ApprovalExpired("grant has expired; no dispatch")
-            self._state[key] = (_State.UNCERTAIN, None)  # held until the executor confirms
+            self._state[key] = (_State.UNCERTAIN, spec, None)  # held until the executor confirms
             try:
                 run_id = self.adapter.submit(spec)
             except AckLost:
@@ -114,7 +121,7 @@ class Delegator:
                 return found
             except OperationsError as exc:
                 raise OutcomeUnknown("executor did not confirm submission") from exc
-            self._state[key] = (_State.DONE, run_id)
+            self._state[key] = (_State.DONE, spec, run_id)
             return Delegated(request.request_id, key, run_id)
 
     def _authorize(self, request: DelegationRequest, plan_bytes: bytes) -> JobSpec:
@@ -130,6 +137,8 @@ class Delegator:
         if not isinstance(plan_bytes, bytes) or sha256_digest(plan_bytes) != grant.revision.plan_digest:
             raise PlanMismatch("saved plan bytes do not match the approved plan digest")
         workflow = self.workflows.resolve(grant.scope, grant.action, request.workflow)
+        if workflow.commit_sha != grant.revision.ops_sha:  # pipelines live in the approved ops revision
+            raise UntrustedWrapper("pinned workflow commit is not the approved ops revision")
         return JobSpec(idempotency_key(request), workflow, grant.scope, grant.revision, grant.action,
                        grant.grant_id)
 
@@ -143,5 +152,5 @@ class Delegator:
             return None
         if job.spec != spec:
             raise OutcomeUnknown("executor job under this key does not match the authorized spec")
-        self._state[spec.idempotency_key] = (_State.DONE, job.run_id)
+        self._state[spec.idempotency_key] = (_State.DONE, spec, job.run_id)
         return Delegated(self._bound[spec.grant_id], spec.idempotency_key, job.run_id)
