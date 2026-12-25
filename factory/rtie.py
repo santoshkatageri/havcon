@@ -8,8 +8,6 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
-import yaml
-
 from factory.worktree_map import MAX_RTIE_ROUNDS, Finding, RtieVerdict, WorktreeMap, path_within
 
 DEFAULT_LOC_CAP = 400
@@ -96,46 +94,6 @@ def count_changed_loc(diff_text: str) -> int:
     return sum(d.changed_loc for d in parse_unified_diff(diff_text) if not _matches(d.path, LOC_EXEMPT_GLOBS))
 
 
-_APPLY = re.compile(r"(?:terraform|tofu) apply -input=false [\w-]+\.tfplan|pulumi up --yes --plan [\w-]+\.json")
-_PLAN = {
-    "terraform": (re.compile(r"terraform plan -input=false -out=([\w-]+\.tfplan)"), "terraform apply -input=false "),
-    "opentofu": (re.compile(r"tofu plan -input=false -out=([\w-]+\.tfplan)"), "tofu apply -input=false "),
-    "pulumi": (re.compile(r"pulumi preview --save-plan ([\w-]+\.json)"), "pulumi up --yes --plan "),
-}
-
-
-def _protected_apply(path: str, body: str) -> bool:
-    """Validate the workflow structure. Reviewers verify branch and environment protections in GitHub."""
-    if not re.fullmatch(r"\.github/workflows/deploy(?:-[\w-]+)?\.ya?ml", path):
-        return False
-    try:
-        workflow = yaml.load(body, Loader=yaml.BaseLoader)
-        triggers = workflow["on"]
-        if set(triggers) != {"push"} or triggers["push"]["branches"] != ["main"] or "tags" in triggers["push"]:
-            return False
-        approved = False
-        for job in workflow["jobs"].values():
-            tool = job.get("env", {}).get("HAVCON_IAC_TOOL", "terraform")
-            pattern, apply_prefix = _PLAN[tool]
-            plan = None
-            for step in job.get("steps", []):
-                command = step.get("run", "").strip()
-                previous_plan, plan = plan, None
-                if command and (match := pattern.fullmatch(command.splitlines()[-1].strip())):
-                    if not step.get("if") and not step.get("continue-on-error"):
-                        plan = (apply_prefix + match[1], step.get("working-directory"))
-                if _IAC_APPLY.search(command):
-                    apply = _APPLY.fullmatch(command)
-                    if (job.get("environment") != "production" or not apply
-                            or step.get("if") or step.get("continue-on-error")
-                            or previous_plan != (command, step.get("working-directory"))):
-                        return False
-                    approved = True
-        return approved
-    except (yaml.YAMLError, KeyError, TypeError, AttributeError):
-        return False
-
-
 def scan_diff(
     diff_text: str,
     *,
@@ -144,7 +102,10 @@ def scan_diff(
     owned_paths: list[str] | None = None,
     protected_paths: tuple[str, ...] = (),
 ) -> list[Finding]:
-    """Deterministic GitOps-purity, scope, and size findings. Every finding is a BLOCKER."""
+    """Deterministic GitOps-purity, scope, and size findings. Every finding is a BLOCKER.
+
+    Deny-only: no tool choice or workflow shape exempts an IaC apply. Release policy outside this scan decides.
+    """
     findings: list[Finding] = []
     for diff in parse_unified_diff(diff_text):
         path = diff.path
@@ -156,21 +117,15 @@ def scan_diff(
         rules = (() if _matches(path, DOC_GLOBS + TEST_GLOBS) else IMPERATIVE_COMMANDS) + (
             FLOATING_REFS if _matches(path, PINNABLE_GLOBS) else ()
         )
-        lines = diff.added
-        protected = False
-        if path.startswith(".github/workflows/") and (not cwd or (cwd / path).is_file()):
-            # Recheck existing apply steps when only the trigger or environment changes.
-            body = git(cwd, "show", f"HEAD:{path}") if cwd else "\n".join(line for _, line in lines)
-            protected = _protected_apply(path, body)
-            if cwd and not protected and _IAC_APPLY.search(body):
-                findings.append(Finding(vector="gitops", path=path, message="unprotected IaC deployment"))
-        for line_no, line in lines:
+        if cwd and path.startswith(".github/workflows/") and (cwd / path).is_file():
+            # Flag existing apply steps when only the trigger or environment changes.
+            if _IAC_APPLY.search(git(cwd, "show", f"HEAD:{path}")):
+                findings.append(Finding(vector="gitops", path=path, message="IaC apply needs release policy review"))
+        for line_no, line in diff.added:
             if line.lstrip().startswith(("#", "//", "--")):
                 continue
             for pattern, label in rules:
                 if match := pattern.search(line):
-                    if protected and _APPLY.fullmatch(line.strip().removeprefix("- ").removeprefix("run: ")):
-                        continue
                     message = label.format(match.group(1))
                     findings.append(Finding(vector="gitops", path=path, line=line_no, message=message))
     if (total_loc := count_changed_loc(diff_text)) > loc_cap:

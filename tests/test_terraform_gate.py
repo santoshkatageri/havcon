@@ -38,77 +38,41 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
+    env:
+      HAVCON_IAC_TOOL: {tool}
     steps:
-      - run: |
-          terraform validate
-          terraform plan -input=false -out=release.tfplan
-      - run: terraform apply -input=false release.tfplan
+      - run: {plan}
+      - run: {apply}
 """
+TOOLS = [
+    ("terraform", "terraform plan -input=false -out=release.tfplan", "terraform apply -input=false release.tfplan"),
+    ("opentofu", "tofu plan -input=false -out=release.tfplan", "tofu apply -input=false release.tfplan"),
+    ("pulumi", "pulumi preview --save-plan release.json", "pulumi up --yes --plan release.json"),
+]
 
 
-def test_deploy_allowed() -> None:
-    assert not scan_diff(diff(PATH, WORKFLOW))
+@pytest.mark.parametrize(("tool", "plan", "apply"), TOOLS)
+def test_tool_choice_cannot_exempt_apply(tool: str, plan: str, apply: str) -> None:
+    findings = scan_diff(diff(PATH, WORKFLOW.format(tool=tool, plan=plan, apply=apply)))
+    assert [(f.vector, f.line) for f in findings] == [("gitops", 12)]
 
 
-@pytest.mark.parametrize(("old", "new"), [
-    ("branches: [main]", "branches: [main]\n    tags: ['*']"),
-    ("- run: |", "- continue-on-error: true\n        run: |"),
-    ("- run: terraform apply", "- working-directory: other\n        run: terraform apply"),
-    ("push:", "pull_request:"), ("[main]", "[dev]"), ("production", "preview"),
-    ("- run: terraform apply", "- run: touch release.tfplan\n      - run: terraform apply"),
-    ("- run: terraform apply", "- if: always()\n        run: terraform apply"),
-    ("-out=release", "-out=other"), ("-input=false release", "-auto-approve release"),
-    ("release.tfplan\n      - run: terraform apply", "release.tfplan\n      - run: terraform destroy\n      - run: terraform apply"),
-])
-def test_unsafe_deploy_blocked(old: str, new: str) -> None:
-    assert scan_diff(diff(PATH, WORKFLOW.replace(old, new)))[-1].message == "imperative terraform apply"
+@pytest.mark.parametrize(("tool", "plan", "apply"), TOOLS)
+def test_saved_plan_alone_not_flagged(tool: str, plan: str, apply: str) -> None:
+    assert not scan_diff(diff(PATH, WORKFLOW.format(tool=tool, plan=plan, apply="echo planned")))
 
 
-def test_apply_outside_deployment_blocked() -> None:
-    assert scan_diff(diff(".github/workflows/test.yml", WORKFLOW))[0].vector == "gitops"
-
-
-def test_changed_trigger_rechecks_existing_apply(tmp_path: Path) -> None:
+def test_existing_apply_flagged_on_trigger_change(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q")
     workflow = tmp_path / PATH
     workflow.parent.mkdir(parents=True)
-    workflow.write_text(WORKFLOW.replace("push:", "pull_request:"))
+    workflow.write_text(WORKFLOW.format(tool="terraform", plan=TOOLS[0][1], apply=TOOLS[0][2]))
     git(tmp_path, "add", PATH)
     git(tmp_path, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "Fixture")
     findings = scan_diff(diff(PATH, "  pull_request:"), cwd=tmp_path)
-    assert [finding.message for finding in findings] == ["unprotected IaC deployment"]
-
-
-@pytest.mark.parametrize("step", [
-    "run: tofu apply -auto-approve",
-    'run: "$TF_BIN" apply release.tfplan',
-    "run: docker run hashicorp/terraform:1.9 apply release.tfplan",
-    "tf_actions_subcommand: apply",
-])
-def test_alternate_apply_forms_blocked(step: str) -> None:
-    assert scan_diff(diff(".github/workflows/ci.yml", step))[0].vector == "gitops"
-
-
-@pytest.mark.parametrize(("tool", "plan", "apply"), [
-    ("opentofu", "tofu plan -input=false -out=release.tfplan", "tofu apply -input=false release.tfplan"),
-    ("pulumi", "pulumi preview --save-plan release.json", "pulumi up --yes --plan release.json"),
-])
-def test_explicit_iac_choice(tool, plan, apply):
-    workflow = WORKFLOW.replace("terraform validate", "echo release").replace(
-        "terraform plan -input=false -out=release.tfplan", plan
-    ).replace("terraform apply -input=false release.tfplan", apply)
-    assert scan_diff(diff(PATH, workflow))
-    selected = workflow.replace("    steps:", f"    env:\n      HAVCON_IAC_TOOL: {tool}\n    steps:")
-    assert not scan_diff(diff(PATH, selected))
-    for invalid in (
-        selected.replace(f"HAVCON_IAC_TOOL: {tool}", "HAVCON_IAC_TOOL: unknown"),
-        selected.replace(apply, apply.replace("release.", "different.")),
-        selected.replace("environment: production", "environment: dev"),
-        selected.replace(apply, "terraform apply -input=false release.tfplan"),
-    ):
-        assert scan_diff(diff(PATH, invalid))
+    assert [finding.message for finding in findings] == ["IaC apply needs release policy review"]
 
 
 @pytest.mark.parametrize("command", ["pulumi up --yes", "pulumi destroy", "pulumi stack rm", "tofu destroy"])
-def test_unreviewed_iac_mutation(command):
+def test_unreviewed_iac_mutation(command: str) -> None:
     assert scan_diff(diff("scripts/release.sh", command))

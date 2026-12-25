@@ -13,16 +13,8 @@ RTIE tries to break the slice. It does not fix code.
 
 ## Attack Vectors
 1. **GitOps Purity:** BLOCKER on imperative `kubectl apply|patch|delete`, `docker compose up`, `gcloud ... create|update|delete`, or `psql` writes in runtime code or scripts, and on floating refs (`@main`, `@master`, `:latest`, unpinned actions or images).
-   Use infrastructure as code for all cloud resources. Default to Terraform. When the user chooses OpenTofu or Pulumi, set HAVCON_IAC_TOOL in the deployment job’s env to opentofu or pulumi. Use one tool per state and review any migration separately. Never mutate resources with cloud CLIs. Administrators may apply reviewed saved infrastructure plans, including state bootstrap. Automated releases require a reviewed merge to main and a protected GitHub production environment. Generate and apply the same saved plan in consecutive steps of that job.
-   Check the literal job environment value against the two consecutive release steps.
-
-   | HAVCON_IAC_TOOL | Plan | Apply |
-   | --- | --- | --- |
-   | unset or `terraform` | `terraform plan -input=false -out=release.tfplan` | `terraform apply -input=false release.tfplan` |
-   | `opentofu` | `tofu plan -input=false -out=release.tfplan` | `tofu apply -input=false release.tfplan` |
-   | `pulumi` | `pulumi preview --save-plan release.json` | `pulumi up --yes --plan release.json` |
-
-   Pulumi marks saved plans experimental. Verify support in the selected CLI version. Inspect wrappers and reusable actions separately because the static check only recognizes literal commands.
+   Use infrastructure as code for all cloud resources. Default to Terraform. When the user chooses OpenTofu or Pulumi, record that choice explicitly. Use one tool per state and review any migration separately. Never mutate resources with cloud CLIs. Administrators may apply a reviewed saved plan, including state bootstrap. Run operations through `ship-boring-ops` or an approved equivalent.
+   The static scan is deny-only: it flags recognizable IaC mutations (Terraform, OpenTofu, Pulumi) and never authorizes or exempts an apply, whatever tool is chosen. External GitOps release policy must verify a protected merge and environment, a scoped runtime identity, pinned and independently reviewed wrappers and actions, and the exact reviewed plan. Treat any execution that policy cannot verify as a release hold pending independent ops review.
 
 2. **Worktree & Scope:** HEAD lives in `.havcon-worktrees/<repo>/<slice>`; every changed path is inside `owned_paths`; no protected path touched without a claim; changed LoC ≤ ~400 excluding locks, fixtures, and goldens.
 3. **Security & Tenant Isolation:** KMS encrypt/decrypt binds tenant `aad`; outbound fetches pass SSRF guards (no private/link-local/metadata IPs); tenant tables enforce RLS; no raw secrets, tokens, or keys in diff or logs.
