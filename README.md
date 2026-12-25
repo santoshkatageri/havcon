@@ -100,8 +100,8 @@ It prints detected incident(s), queued proposal ID(s), and Slack blocks.
 
 ### Approval Policy and Self-Heal
 
-* `HAVCON_PROD=1` requires explicit human approval via Slack or GitHub review for every fix.
-* Non-production environments (or when unset) apply bounded fixes automatically with a Postgres audit row, per-workload rate limits, and protected namespaces. See [docs/self-heal.md](docs/self-heal.md) and the [failure catalog](docs/failure-catalog.md).
+* The watcher is propose-only in every mode, whatever `HAVCON_PROD` is set to: it queues each fix as a proposal with an audit row, a human Approve opens a GitOps PR, and the change reaches the cluster only after that PR is reviewed, merged and reconciled. Protected namespaces and the per-workload cooldown limit what it proposes. See [docs/self-heal.md](docs/self-heal.md) and the [failure catalog](docs/failure-catalog.md), which also records what a single historical live-LLM run (2026-12-12) verified and the limits seen then (latency, report text).
+* Namespaced tool calls are limited to the watched namespaces (`HAVCON_WATCH_NAMESPACES`; empty = every namespace except the protected ones), because tool output is sent to the configured LLM provider. Filtering of cluster-wide pod/deployment/HPA listings applies only to the built-in fallback providers; loaded MCP tools are guarded when their schema declares a `namespace`, and MCP tools without one pass through, so their cluster-level exposure depends on the tool. Cluster-wide node inventory and node cost tools are not namespace-scoped and, when enabled, can still send cluster-level data to that provider.
 
 ---
 
