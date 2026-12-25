@@ -49,14 +49,6 @@ class Settings(BaseSettings):
     havcon_prod: int = Field(default=0, validation_alias=AliasChoices("HAVCON_PROD"))
     havcon_protected_namespaces: str = "kube-system,kube-public,kube-node-lease,argocd,havcon,local-path-storage"
     havcon_autoheal_max_per_hour: int = 1  # blast-radius limit per workload
-    # After an auto-applied fix, wait up to this long for the workload to become healthy; if it
-    # does not, the change is reverted. 0 = do not verify (the outcome is recorded as not_verified).
-    havcon_verify_wait_seconds: float = 600.0
-    havcon_verify_poll_seconds: float = 10.0
-    # The workload must stay healthy, with no new restarts, this long before the fix counts as verified.
-    havcon_verify_stable_seconds: float = 60.0
-    # Upper bound on the single, tool-free LLM call that writes the incident report.
-    havcon_report_timeout_seconds: float = 60.0
 
     # --- Remediation planning ---------------------------------------------
     havcon_max_memory_limit_mib: int = 4096

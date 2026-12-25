@@ -1,20 +1,20 @@
+import asyncio
 import json
 import os
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
 from src.api.slack_webhook import app
 from src.config import settings
 from src.db import enqueue_remediation_proposal, log_audit_event, read_and_archive_proposal
 from src.store import PostgresStore, reset_store_for_tests
-from src.incident import act
-from src.workflows.watcher import CrashIncident
-from tests.test_mvp_fixes import FakeCluster
+from src.workflows.crash_triage import handle_pod_crash_event
 
 pytestmark = pytest.mark.integration
 
@@ -131,19 +131,35 @@ def test_queue_semantics_read_archive_and_unread_retrieval(pg_conn):
     assert read_2 == proposal_2
 
 
-def test_full_approval_path_records_ordered_audit_rows_against_postgres(pg_conn, monkeypatch):
+def test_full_approval_path_records_ordered_audit_rows_against_postgres(pg_conn):
     _bootstrap_schema(pg_conn)
     client = TestClient(app)
 
-    monkeypatch.setattr(settings, "havcon_prod", 1)  # approval flow; the incident is queued, not auto-applied
+    fake_graph = AsyncMock()
+    fake_graph.ainvoke = AsyncMock(
+        return_value={
+            "messages": [
+                AIMessage(
+                    content="Root cause OOMKilled; projected cost impact $0.19/hr ($138.70/mo); patch memory limit to 768Mi."
+                )
+            ]
+        }
+    )
 
     with patch(
         "src.api.slack_webhook.create_gitops_remediation_pr",
         return_value="https://github.com/org/k8s-gitops/pull/999",
     ) as mock_pr:
-        incident = CrashIncident("payments-staging", "ledger-worker-99b", "ledger-worker", "OOMKilled", "ledger-worker")
-        acted = act(incident, FakeCluster())
-        triage = {"pgmq_msg_id": acted.msg_id, "thread_id": acted.thread_id}
+        triage = asyncio.run(
+            handle_pod_crash_event(
+                graph=fake_graph,
+                namespace="payments-staging",
+                pod_name="ledger-worker-99b",
+                deployment_name="ledger-worker",
+                reason="OOMKilled",
+                estimated_monthly_savings=138.7,
+            )
+        )
 
         msg_id = triage["pgmq_msg_id"]
         thread_id = triage["thread_id"]

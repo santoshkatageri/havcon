@@ -1,0 +1,28 @@
+{
+  "_comment": "Copy to .mcp.json (Claude Code), .cursor/mcp.json, or your harness config. Replace every PIN_ placeholder with an exact version or digest; floating tags are rejected by RTIE.",
+  "mcpServers": {
+    "github": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server:PIN_VERSION"],
+      "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"}
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@PIN_VERSION", "--headless"]
+    },
+    "context-mode": {
+      "command": "npx",
+      "args": ["-y", "context-mode@PIN_VERSION"]
+    },
+    "kubernetes": {
+      "_comment": "Read-only. Matches K8S_MCP_URL in README.",
+      "type": "sse",
+      "url": "${K8S_MCP_URL:-http://localhost:8080/sse}"
+    },
+    "opencost": {
+      "_comment": "Matches OPENCOST_MCP_URL in README.",
+      "type": "http",
+      "url": "${OPENCOST_MCP_URL:-http://localhost:9003/mcp}"
+    }
+  }
+}

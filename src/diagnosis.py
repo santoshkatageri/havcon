@@ -51,18 +51,3 @@ def canonical_reason(reason: str) -> str:
     if reason == "ErrImagePull":
         return "ImagePullBackOff"
     return reason
-
-
-READINESS_GRACE_SECONDS = 180
-
-
-def pod_reason(pod) -> str:
-    """The one canonical failure reason of a pod ('' = healthy). Shared by detection and by
-    the post-fix health check, so both judge a pod the same way."""
-    reasons = [cs.reason for cs in pod.container_statuses if cs.reason]
-    not_ready = (
-        pod.phase == "Running"
-        and pod.age_seconds > READINESS_GRACE_SECONDS
-        and any(not cs.ready for cs in pod.container_statuses)
-    )
-    return canonical_reason(pick_reason(pod.reason, reasons, ready_failing=not_ready))

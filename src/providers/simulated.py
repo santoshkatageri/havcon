@@ -161,9 +161,6 @@ class SimulatedClusterProvider(ClusterProvider):
     def argo_app(self, namespace: str, name: str) -> str | None:
         return None
 
-    def rollout_status(self, namespace: str, name: str) -> tuple[int, bool]:
-        return 1, False
-
     def apply_container_patch(self, namespace: str, name: str, container: str, changes: dict) -> None:
         raise NotImplementedError("The simulated cluster is read-only")
 

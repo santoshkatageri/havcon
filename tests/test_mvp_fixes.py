@@ -12,7 +12,6 @@ from src.agents.supervisor import build_havcon_graph
 from src.config import settings
 from src.llm import OfflineDeterministicChatModel
 from src.providers.tools import get_local_provider_tools
-from src.providers.types import ContainerStatusRecord, PodRecord
 from src.store import MemoryStore, get_store, reset_store_for_tests
 from src.workflows.watcher import CrashIncident, CrashWatcher, run_watcher_once
 
@@ -68,22 +67,14 @@ class FakeCluster:
     def argo_app(self, namespace, name):
         return self.argo
 
-    generation = 1
-    complete = True
-    pods = None  # list[PodRecord]; default: the one OOM-looping pod
-
-    def list_pods(self, namespace=None):
-        if self.pods is not None:
-            return [p for p in self.pods if namespace in (None, "all", p.namespace)]
-        return [
-            PodRecord("payments-staging", "ledger-worker-abc", "ledger-worker", "Running", "", [ContainerStatusRecord("ledger-worker", 5, "OOMKilled", ready=False)])
-        ]
-
-    def rollout_status(self, namespace, name):
-        return self.generation, self.complete
-
     def apply_container_patch(self, namespace, name, container, changes):
         self.patched.append((namespace, name, container, changes))
+
+
+def _graph_returning(text="Root cause: OOM. Cost impact: $0.01/hr"):
+    g = MagicMock()
+    g.ainvoke = AsyncMock(return_value={"messages": [AIMessage(content=text)]})
+    return g
 
 
 def _oom_incident():
@@ -108,10 +99,10 @@ async def test_watcher_posts_approval_blocks_to_slack(monkeypatch):
     posted = MagicMock()
     with patch("src.notify.WebClient") as web:
         web.return_value.chat_postMessage = posted
-        await run_watcher_once(watcher=_OneIncidentWatcher(FakeCluster()))
+        await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(FakeCluster()))
 
-    assert posted.call_count == 2  # the incident message, then the report follow-up
-    kwargs = posted.call_args_list[0].kwargs
+    posted.assert_called_once()
+    kwargs = posted.call_args.kwargs
     assert kwargs["channel"] == "#alerts-test"
     ids = [e["action_id"] for b in kwargs["blocks"] if b["type"] == "actions" for e in b["elements"]]
     assert ids == ["approve_remediation", "reject_remediation"]
@@ -122,7 +113,7 @@ async def test_watcher_without_slack_token_logs_instead_of_posting(monkeypatch, 
     monkeypatch.setattr(settings, "slack_bot_token", "")
     monkeypatch.setattr(settings, "havcon_prod", 1)
     with patch("src.notify.WebClient") as web:
-        await run_watcher_once(watcher=_OneIncidentWatcher(FakeCluster()))
+        await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(FakeCluster()))
     web.assert_not_called()
     assert "DRY-RUN Slack message" in capsys.readouterr().out
 
@@ -132,9 +123,9 @@ async def test_watcher_without_slack_token_logs_instead_of_posting(monkeypatch, 
 async def test_dedupe_survives_a_new_watcher_process(monkeypatch):
     monkeypatch.setattr(settings, "havcon_prod", 1)
     cluster = FakeCluster()
-    first = await run_watcher_once(watcher=_OneIncidentWatcher(cluster))
+    first = await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(cluster))
     # A CronJob run is a brand-new process: new watcher object, same store.
-    second = await run_watcher_once(watcher=_OneIncidentWatcher(cluster))
+    second = await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(cluster))
     assert len(first) == 1
     assert second == []
     created = [e for e in get_store().list_audit_events() if e["action_type"] == "proposal_created"]
@@ -145,13 +136,13 @@ async def test_dedupe_survives_a_new_watcher_process(monkeypatch):
 async def test_dedupe_ignores_a_flapping_reason_for_the_same_workload(monkeypatch):
     monkeypatch.setattr(settings, "havcon_prod", 1)
     cluster = FakeCluster()
-    await run_watcher_once(watcher=_OneIncidentWatcher(cluster))
+    await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(cluster))
 
     class Flapped(_OneIncidentWatcher):
         def scan_once(self):
             return [CrashIncident("payments-staging", "ledger-worker-xyz", "ledger-worker", "CrashLoopBackOff", "ledger-worker")]
 
-    assert await run_watcher_once(watcher=Flapped(cluster)) == []
+    assert await run_watcher_once(graph=_graph_returning(), watcher=Flapped(cluster)) == []
 
 
 @pytest.mark.asyncio
@@ -159,9 +150,9 @@ async def test_dedupe_expires_after_cooldown(monkeypatch):
     monkeypatch.setattr(settings, "havcon_prod", 1)
     monkeypatch.setattr(settings, "watcher_cooldown_seconds", 1)
     cluster = FakeCluster()
-    await run_watcher_once(watcher=_OneIncidentWatcher(cluster))
+    await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(cluster))
     time.sleep(1.2)
-    again = await run_watcher_once(watcher=_OneIncidentWatcher(cluster))
+    again = await run_watcher_once(graph=_graph_returning(), watcher=_OneIncidentWatcher(cluster))
     assert len(again) == 1
 
 

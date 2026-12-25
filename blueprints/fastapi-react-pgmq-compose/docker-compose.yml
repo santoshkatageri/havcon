@@ -1,0 +1,48 @@
+services:
+  proxy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - web_dist:/srv/web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.python
+    command: uvicorn apps.api.main:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+    env_file:
+      - .env
+    expose:
+      - "8000"
+
+  worker:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.python
+    command: python -m apps.worker.consumer
+    restart: unless-stopped
+    env_file:
+      - .env
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.python
+    command: python -m apps.worker.scheduler
+    restart: unless-stopped
+    env_file:
+      - .env
+
+volumes:
+  web_dist:
+  caddy_data:
+  caddy_config:

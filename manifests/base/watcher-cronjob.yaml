@@ -29,9 +29,7 @@ spec:
         app.kubernetes.io/component: watcher
     spec:
       backoffLimit: 1
-      # HAVCON_VERIFY_WAIT_SECONDS (600) is spent here after an auto-applied fix, plus the report call.
-      # concurrencyPolicy Forbid means detection is paused for that long while a fix is being verified.
-      activeDeadlineSeconds: 900
+      activeDeadlineSeconds: 300
       ttlSecondsAfterFinished: 3600
       template:
         metadata:

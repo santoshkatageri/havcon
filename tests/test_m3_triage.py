@@ -1,28 +1,44 @@
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from src.config import settings
+import pytest
+from langchain_core.messages import AIMessage
+
 from src.db import log_audit_event
-from src.incident import act
-from src.workflows.watcher import CrashIncident, CrashWatcher
-from tests.test_mvp_fixes import FakeCluster
+from src.workflows.crash_triage import handle_pod_crash_event
+from src.workflows.watcher import CrashWatcher
 
 
-def test_m3_incident_enqueues_pgmq_and_builds_slack_buttons(monkeypatch):
-    monkeypatch.setattr(settings, "havcon_prod", 1)  # approval flow: queued, not applied
+@pytest.mark.asyncio
+async def test_m3_crash_triage_enqueues_pgmq_and_builds_slack_buttons():
+    fake_graph = MagicMock()
+    fake_graph.ainvoke = AsyncMock(
+        return_value={
+            "messages": [
+                AIMessage(
+                    content="Pod OOMKilled at 512Mi limit; triggered node scale-up costing $0.19/hr ($138.70/mo)."
+                )
+            ]
+        }
+    )
+
     with (
-        patch("src.incident.enqueue_remediation_proposal", return_value=42) as mock_enqueue,
-        patch("src.incident.log_audit_event", return_value="uuid-1234") as mock_audit,
+        patch("src.workflows.crash_triage.enqueue_remediation_proposal", return_value=42) as mock_enqueue,
+        patch("src.workflows.crash_triage.log_audit_event", return_value="uuid-1234") as mock_audit,
     ):
-        acted = act(
-            CrashIncident("payments-staging", "ledger-worker-99b", "ledger-worker", "OOMKilled", "ledger-worker"),
-            FakeCluster(),
+        outcome = await handle_pod_crash_event(
+            graph=fake_graph,
+            namespace="payments-staging",
+            pod_name="ledger-worker-99b",
+            deployment_name="ledger-worker",
+            reason="OOMKilled",
+            estimated_monthly_savings=138.70,
         )
 
-    assert acted.msg_id == 42 and acted.path == "approval"
+    assert outcome["pgmq_msg_id"] == 42
     mock_enqueue.assert_called_once()
-    assert [c.args[2] for c in mock_audit.call_args_list] == ["proposal_created"]
+    mock_audit.assert_called_once()
 
-    actions_block = next(b for b in acted.slack_blocks if b["type"] == "actions")
+    actions_block = next(b for b in outcome["slack_blocks"] if b["type"] == "actions")
     button_ids = [el["action_id"] for el in actions_block["elements"]]
     assert button_ids == ["approve_remediation", "reject_remediation"]
 
