@@ -72,17 +72,12 @@ def _event(e: Observation) -> dict[str, Any]:
             "observed_at": e.observed_at.isoformat(), "identity_id": e.identity_id, "failed": _failed(e)}
 
 
-_UNATTRIBUTABLE = ("ambiguous:", "conflict:", "superseded:")  # evaluator holds that make any failure unexplainable
-
-
-def _failed_step(d: Decision, events: Sequence[Observation], revision: Revision) -> dict[str, Any] | None:
-    """The one event behind the evaluator's own 'failed:' hold, or None if not uniquely attributable."""
-    if d.state is not DecisionState.HOLD or any(r.startswith(_UNATTRIBUTABLE) for r in d.reasons):
+def _failed_step(d: Decision, events: Sequence[Observation]) -> dict[str, Any] | None:
+    """The one event the evaluator accepted as failed, or None if not uniquely attributable."""
+    if d.state is not DecisionState.HOLD or len(d.failed_evidence_ids) != 1:
         return None
-    cited = set(d.evidence_ids)
-    hits = [e for e in events if _eid(e) in cited and e.revision == revision
-            and f"failed: {e.signal} result {e.result!r}" in d.reasons]
-    if len(hits) != 1:
+    hits = {e for e in events if _eid(e) == d.failed_evidence_ids[0]}  # identical duplicates collapse
+    if len(hits) != 1:  # contradictory variants stay unattributed
         return None
     (e,) = hits
     return {"source": e.source, "run_id": e.run_id, "attempt": e.attempt, **_event(e)}
@@ -96,7 +91,7 @@ def build_timeline(record: ReleaseRecord, now: datetime) -> dict[str, Any]:
     ordered = sorted(attempts.items(), key=lambda kv: (min(e.observed_at for e in kv[1]), kv[0]))
 
     d = evaluate(record.scope, record.revision, events, now, expected_identity=record.expected_identity)
-    failed_step = _failed_step(d, events, record.revision)
+    failed_step = _failed_step(d, events)
     rev = record.revision
     return {
         "release_id": record.release_id,
@@ -120,8 +115,10 @@ def create_app(source: ReleaseSource, principal: Callable[[], Principal], clock:
     """App factory. Only GET is routed; there is no write, approval or dispatch endpoint."""
     app = FastAPI(title="Havcon release timeline", docs_url=None, redoc_url=None, openapi_url=None)
 
+    caller_dependency = Depends(principal)
+
     @app.get("/projects/{project_id}/releases/{release_id}/timeline")
-    def timeline(project_id: UUID, release_id: str, caller: Principal = Depends(principal)) -> dict[str, Any]:
+    def timeline(project_id: UUID, release_id: str, caller: Principal = caller_dependency) -> dict[str, Any]:
         repos = caller.repositories.get(project_id)
         record = source.get(caller.org_id, project_id, release_id) if repos else None
         if (record is None or not repos or record.repository not in repos

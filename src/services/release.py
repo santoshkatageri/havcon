@@ -36,6 +36,8 @@ class Decision:
     expires_at: datetime
     scope: Scope  # subject the decision was evaluated for
     revision: Revision
+    # Accepted evidence behind "failed:" holds; empty when none or when conflicts/ambiguity make attribution inconclusive.
+    failed_evidence_ids: tuple[UUID, ...] = ()
 
 
 def _attempt(e: Observation) -> str:
@@ -60,10 +62,14 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
     holds: set[str] = set()
     notes: set[str] = set()
     cited: set[UUID] = set()
+    failed: set[UUID] = set()
+    inconclusive = False  # any conflict, ambiguity or supersession: failures are not uniquely attributable
 
-    def hold(reason: str, *evs: Observation) -> None:
+    def hold(reason: str, *evs: Observation, unclear: bool = False) -> None:
+        nonlocal inconclusive
         holds.add(reason)
         cited.update(_eid(e) for e in evs)
+        inconclusive = inconclusive or unclear
 
     # Foreign scope is dropped first: it never reaches dedupe, conflicts or citations.
     scoped: list[Observation] = []
@@ -82,7 +88,7 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
     unique: list[Observation] = []
     for key, vs in variants.items():
         if len(vs) > 1:
-            holds.add(f"conflict: event {key} has {len(vs)} differing payloads; all excluded")
+            hold(f"conflict: event {key} has {len(vs)} differing payloads; all excluded", unclear=True)
             cited.add(key)
         else:
             unique.extend(vs)
@@ -92,7 +98,8 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
         revisions.setdefault(_attempt(e), set()).add(e.revision)
     for name, revs in revisions.items():
         if len(revs) > 1:
-            hold(f"conflict: attempt {name} reports {len(revs)} revisions", *[e for e in unique if _attempt(e) == name])
+            hold(f"conflict: attempt {name} reports {len(revs)} revisions", *[e for e in unique if _attempt(e) == name],
+                 unclear=True)
 
     # A source/run is relevant if it has any non-stale event for this revision.
     floor = now - max_age
@@ -109,21 +116,21 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
     selected: list[Observation] = []
     if len(relevant) > 1:
         hold(f"ambiguous: evidence spans {len(relevant)} source/run pairs; attempts are not stitched",
-             *[e for v in relevant.values() for e in v])
+             *[e for v in relevant.values() for e in v], unclear=True)
     elif relevant:
         (run_events,) = relevant.values()
         latest = max(e.attempt for e in run_events)
         selected = [e for e in run_events if e.attempt == latest]
         older = [e for e in run_events if e.attempt < latest]
         if older and min(e.observed_at for e in selected) <= max(e.observed_at for e in older):
-            hold(f"ambiguous: attempt {latest} does not strictly follow earlier attempts", *selected, *older)
+            hold(f"ambiguous: attempt {latest} does not strictly follow earlier attempts", *selected, *older, unclear=True)
         elif older:
             notes.add(f"attempt {latest} supersedes attempts {sorted({e.attempt for e in older})}")
 
     current: list[Observation] = []
     for e in selected:
         if e.revision != revision:
-            hold(f"superseded: latest attempt {e.attempt} targets a different revision", e)
+            hold(f"superseded: latest attempt {e.attempt} targets a different revision", e, unclear=True)
         elif e.observed_at > now + max_skew:
             hold(f"future: {e.signal} event {_eid(e)} is after the evaluation clock", e)
         elif e.observed_at <= floor:  # strict: REVIEW_READY expiry is always after now
@@ -143,16 +150,18 @@ def evaluate(scope: Scope, revision: Revision, events: Sequence[Observation], no
         if not evs:
             hold(f"missing: no fresh {signal} evidence from {expected_identity!r} for this revision and scope")
         elif len(results) > 1:
-            hold(f"conflict: {signal} reports {results}", *evs)
+            hold(f"conflict: {signal} reports {results}", *evs, unclear=True)
         elif results == ["no_change"]:
             hold("no-change: deployment reported no revision change for a changed rollout", *evs)
         elif results != [PASSING[signal]]:
             hold(f"failed: {signal} result {results[0]!r}", *evs)
+            failed.update(_eid(e) for e in evs)
 
     used = {_eid(e) for e in selected}
     if holds:
         return Decision(DecisionState.HOLD, tuple(sorted(holds)) + tuple(sorted(notes)),
-                        tuple(sorted(cited | used, key=str)), policy, now, scope, revision)
+                        tuple(sorted(cited | used, key=str)), policy, now, scope, revision,
+                        () if inconclusive else tuple(sorted(failed, key=str)))
     return Decision(DecisionState.REVIEW_READY, ("ready for human review; not an approval",) + tuple(sorted(notes)),
                     tuple(sorted(used, key=str)), policy, min(e.observed_at for e in selected) + max_age,
                     scope, revision)

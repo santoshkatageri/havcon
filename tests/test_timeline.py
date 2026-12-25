@@ -2,16 +2,22 @@
 
 import random
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api.releases import NOT_FOUND, InMemoryReleaseSource, Principal, ReleaseRecord, create_app
+from src.api.releases import (
+    NOT_FOUND,
+    InMemoryReleaseSource,
+    Principal,
+    ReleaseRecord,
+    create_app,
+)
 from src.domain.release import InMemoryEvidenceStore, Observation, Revision, Scope
 
-NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 ORG = UUID("aaaaaaaa-1111-4111-8111-111111111111")
 OTHER_ORG = UUID("bbbbbbbb-1111-4111-8111-111111111111")
 PROJECT = UUID("22222222-2222-4222-8222-222222222222")
@@ -177,6 +183,17 @@ def test_conflicting_variants_of_one_event_order_deterministically():
     assert [(e["result"], e["identity_id"]) for e in evs if e["signal"] == "user_journey"] == [
         ("fail", BOT), ("pass", "other-bot")]
     assert first["failed_step"] is None and first["decision"]["state"] == "HOLD"
+
+
+def test_repeated_identical_failure_and_rejected_citations_keep_failed_step():
+    scope = record().scope
+    fail = obs(scope, 1, "user_journey", "fail", 3)
+    rejected = [replace(obs(scope, 1, "access", "denied", -1), event_id="evt-future"),
+                replace(obs(scope, 1, "user_journey", "fail", 2), event_id="evt-imposter", identity_id="other-bot")]
+    body = body_for(with_events(*passing(scope, 1, 3)[:2], fail, fail, *rejected))
+    assert body["decision"]["state"] == "HOLD"
+    step = body["failed_step"]
+    assert step["evidence_id"] == str(InMemoryEvidenceStore.evidence_id(fail)) and step["identity_id"] == BOT
 
 
 def test_api_is_read_only_and_ignores_client_asserted_scope():
