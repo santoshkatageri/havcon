@@ -32,13 +32,32 @@ def canonical_workflow(path: str) -> str:
     return path
 
 
+_REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+
+
+def provider_workflow(path: object) -> str | None:
+    """Canonical workflow file from a GitHub `run.path`, which may carry a ref suffix
+    (`.github/workflows/build.yml@main`). Malformed paths return None (untrusted, audit-only).
+
+    The suffix is stripped only for comparison/scope; it confers no trust of its own."""
+    if not isinstance(path, str):
+        return None
+    file, sep, ref = path.partition("@")
+    if sep and (not _REF.fullmatch(ref) or ".." in ref):
+        return None
+    try:
+        return canonical_workflow(file)
+    except ValueError:
+        return None
+
+
 def _producer(run: dict, repo: str, workflow: str | None) -> tuple[str, str | None]:
     """("pr", url) for the exact same-repo PR head, ("main", None) for a same-repo main push, else untrusted.
 
     Trust comes only from the explicitly configured workflow path, never from a path prefix."""
     head_repo = str((run.get("head_repository") or {}).get("full_name", ""))
     base_repo = str((run.get("repository") or {}).get("full_name", ""))
-    if (not workflow or run.get("path") != workflow
+    if (not workflow or provider_workflow(run.get("path")) != workflow
             or head_repo.lower() != repo.lower() or base_repo.lower() != repo.lower()):
         return _NOT_PROMOTED
     if run.get("event") == "pull_request":
@@ -99,7 +118,9 @@ def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github)
                         logs = ""
                     rule = next((text for signature, text in _RULES.items() if signature in logs),
                                 "Review the failed workflow step and reproduce it before retrying.")
-                record = Execution(pr_url=pr_url, head_sha=run["head_sha"], workflow=str(run["path"]),
+                # Trusted: canonical file path is the lesson scope. Untrusted: raw audit value.
+                scope = workflow if trusted and workflow else str(run["path"])
+                record = Execution(pr_url=pr_url, head_sha=run["head_sha"], workflow=scope,
                                    conclusion=conclusion, completed_at=run["updated_at"], reward=reward,
                                    lesson=rule, trusted=trusted)
                 with store.transaction() as memory:

@@ -208,6 +208,47 @@ def test_unapproved_workflow_never_promotes(tmp_path: Path, workflow: str | None
     assert all(not x.trusted and x.lesson is None for x in memory.executions.values())
 
 
+def test_provider_workflow_normalizes_only_ref_suffix() -> None:
+    from factory.execution_feedback import canonical_workflow, provider_workflow
+    assert provider_workflow(WORKFLOW) == WORKFLOW
+    assert provider_workflow(f"{WORKFLOW}@main") == WORKFLOW
+    assert provider_workflow(f"{WORKFLOW}@refs/heads/main") == WORKFLOW
+    for bad in (f"{WORKFLOW}@", f"{WORKFLOW}@a@b", f"{WORKFLOW}@../x", f"{WORKFLOW}@-x",
+                f"{WORKFLOW}@ma in", f"{WORKFLOW}/../other.yml@main", "dynamic/codeql@main", None, 7):
+        assert provider_workflow(bad) is None
+    with pytest.raises(ValueError):  # user configuration stays bare and strict
+        canonical_workflow(f"{WORKFLOW}@main")
+
+
+def test_suffixed_main_push_and_pr_promote_canonical_scope(store: JsonRewardStore) -> None:
+    pr = dict(run(124, 1, "failure"), path=f"{WORKFLOW}@feature/x", event="pull_request",
+              pull_requests=[{"number": 5, "head": {"sha": SHA}}])
+    runs = [dict(run(123, 1, "failure"), path=f"{WORKFLOW}@main"), pr,
+            dict(run(125, 1, "failure"), path=".github/workflows/other.yml@main"),
+            dict(run(126, 1, "failure"), path=f"{WORKFLOW}@main INJECT_ME"),
+            dict(run(127, 1, "failure"), path=f"{WORKFLOW}@main", head_repository={"full_name": "fork/project"})]
+
+    def fake(args: list[str]) -> str:
+        if args == LIST:
+            return json.dumps([{"workflow_runs": runs}])
+        if args[:3] == ["run", "view", "123"] or args[:3] == ["run", "view", "124"]:
+            return "Permission 'run.services.create' denied raw-log-marker INJECT_ME"
+        raise AssertionError(args)  # no log fetch for untrusted sources
+
+    assert sync(store, REPO, fake) == 5
+    memory = store.read()
+    main, pr_rec = memory.executions[f"{REPO}:123:1"], memory.executions[f"{REPO}:124:1"]
+    assert main.trusted and pr_rec.trusted and main.workflow == pr_rec.workflow == WORKFLOW
+    assert pr_rec.pr_url == f"https://github.com/{REPO}/pull/5"
+    for n in (125, 126, 127):
+        x = memory.executions[f"{REPO}:{n}:1"]
+        assert not x.trusted and x.lesson is None
+    assert memory.lessons and all(set(lesson.owned_paths) <= {WORKFLOW, "deploy"} for lesson in memory.lessons)
+    lesson_text = json.dumps([lesson.model_dump(mode="json") for lesson in memory.lessons])
+    for marker in ("@main", "@feature", "raw-log-marker", "INJECT_ME", "other.yml"):
+        assert marker not in lesson_text
+
+
 def test_push_off_main_is_audit_only(store: JsonRewardStore) -> None:
     def fake(args: list[str]) -> str:
         if args == LIST:
