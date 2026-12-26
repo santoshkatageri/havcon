@@ -5,7 +5,7 @@ import re
 import subprocess
 from collections.abc import Callable
 
-from factory.reward_memory import Execution, RewardStore, reinforce
+from factory.reward_memory import Execution, RewardStore, RlMemory, reinforce
 
 _RULES = {
     "does not match any of the checksums recorded":
@@ -77,6 +77,29 @@ def _same_attempt(run: dict, run_id: int, attempt: int) -> bool:
         return False
 
 
+class AttemptConflict(ValueError):
+    """A completed payload for an already recorded attempt disagrees on stable upstream fields."""
+
+
+def _stable(head_sha: object, workflow: object, conclusion: object) -> dict[str, object]:
+    # Workflow compares as the canonical file (ref suffix stripped) or else the raw audit value.
+    # Timestamps are excluded: GitHub's updated_at can move without the attempt's outcome changing.
+    return {"head_sha": head_sha, "workflow": provider_workflow(workflow) or str(workflow),
+            "conclusion": conclusion}
+
+
+def _conflicting_fields(recorded: Execution, run: dict) -> list[str]:
+    old = _stable(recorded.head_sha, recorded.workflow, recorded.conclusion)
+    new = _stable(run.get("head_sha"), run.get("path"), run.get("conclusion"))
+    return sorted(name for name in old if old[name] != new[name])
+
+
+def _note_conflict(memory: RlMemory, key: str, fields: list[str]) -> AttemptConflict:
+    """Store only the key and field names (no payload values), idempotently; originals stay untouched."""
+    memory.execution_conflicts[key] = sorted(set(memory.execution_conflicts.get(key, [])) | set(fields))
+    return AttemptConflict(f"GitHub attempt {key} conflicts with the recorded attempt on {', '.join(fields)}")
+
+
 def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github) -> int:
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_-][\w.-]*", repo):
         raise ValueError("Expected GitHub owner/repository")
@@ -89,20 +112,27 @@ def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github)
     except ValueError:
         workflow = None
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"{endpoint}?per_page=100"]))
-    seen = set(memory.executions)
+    seen = dict(memory.executions)
     added = 0
     for page in pages:
         for latest in page["workflow_runs"]:
             run_id = int(latest["id"])
             for attempt in range(1, latest["run_attempt"] + 1):
                 key = f"{repo.lower()}:{run_id}:{attempt}"  # GitHub names are case-insensitive
-                if key in seen:
-                    continue
-                run = latest if attempt == latest["run_attempt"] else json.loads(
+                is_latest = attempt == latest["run_attempt"]
+                if key in seen and not is_latest:
+                    continue  # recorded past attempt: no payload delivered, so no refetch
+                run = latest if is_latest else json.loads(
                     gh(["api", f"{endpoint}/{run_id}/attempts/{attempt}"]))
                 if not _same_attempt(run, run_id, attempt):
                     continue  # wrong payload: store nothing, so a later exact payload still imports this key
                 if run["status"] != "completed" or not run.get("conclusion"):
+                    continue
+                if key in seen:  # delivered duplicate: identical is a no-op, different is rejected
+                    if fields := _conflicting_fields(seen[key], run):
+                        with store.transaction() as memory:
+                            duplicate_conflict = _note_conflict(memory, key, fields)
+                        raise duplicate_conflict
                     continue
                 conclusion = run["conclusion"]
                 reward = {"success": 1, "failure": -1, "timed_out": -1}.get(conclusion, 0)
@@ -123,13 +153,19 @@ def sync(store: RewardStore, repo: str, gh: Callable[[list[str]], str] = github)
                 record = Execution(pr_url=pr_url, head_sha=run["head_sha"], workflow=scope,
                                    conclusion=conclusion, completed_at=run["updated_at"], reward=reward,
                                    lesson=rule, trusted=trusted)
+                race_conflict: AttemptConflict | None = None
                 with store.transaction() as memory:
-                    if key in memory.executions:
-                        continue
-                    memory.executions[key] = record
-                    if rule:
-                        paths = [record.workflow] + (["deploy"] if kind == "main" else [])
-                        reinforce(memory, rule, paths, key, record.completed_at)
-                    added += 1
-                seen.add(key)
+                    if key in memory.executions:  # a concurrent syncer won the race
+                        if fields := _conflicting_fields(memory.executions[key], run):
+                            race_conflict = _note_conflict(memory, key, fields)  # same unit; original stays
+                        record = memory.executions[key]
+                    else:
+                        memory.executions[key] = record
+                        if rule:
+                            paths = [record.workflow] + (["deploy"] if kind == "main" else [])
+                            reinforce(memory, rule, paths, key, record.completed_at)
+                        added += 1
+                if race_conflict:
+                    raise race_conflict
+                seen[key] = record
     return added

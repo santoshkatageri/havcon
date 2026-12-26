@@ -14,6 +14,8 @@ role's identity (current_user), which the role can't change. It never comes from
 sets. The adapter also checks that the database-granted scope is exactly the bound scope and fails closed
 otherwise. Credentials and DSNs stay with the injected `connect` factory (external secret manager).
 
+Every transaction first applies fixed `SET LOCAL` lock and statement timeouts (`TIMEOUT_SQL`).
+
 Attempt dedup is the `RlMemory.executions` key (`repo:run_id:attempt`), checked by callers such as
 `execution_feedback.sync` under the one row lock taken by `transaction()`. Recorded executions are
 append-only: a transaction that replaces or deletes one raises `ExecutionConflict` and rolls back.
@@ -35,6 +37,9 @@ ENSURE_SQL = (
 )
 LOCK_SQL = READ_SQL + " FOR UPDATE"
 WRITE_SQL = "UPDATE havcon_feedback_memory SET document = %s::jsonb WHERE tenant = %s AND project = %s"
+# Fixed, transaction-local wait bounds (fail closed on expiry). They bound waits only and play no part in
+# authorization. Bounding connection acquisition is the injected `connect` factory's job (external config).
+TIMEOUT_SQL = ("SET LOCAL lock_timeout = '5s'", "SET LOCAL statement_timeout = '30s'")
 
 
 class Scope(NamedTuple):
@@ -60,6 +65,8 @@ class PostgresRewardStore:
     @contextmanager
     def _session(self) -> Iterator[Any]:
         with self._connect() as conn, conn.transaction():
+            for setting in TIMEOUT_SQL:  # first, so every later statement and row lock is bounded
+                conn.execute(setting)
             granted = [tuple(row) for row in conn.execute(SCOPE_SQL).fetchall()]
             if granted != [tuple(self.scope)]:
                 raise ScopeError("database role scope does not match the bound scope")

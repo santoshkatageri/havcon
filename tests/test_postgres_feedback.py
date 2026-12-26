@@ -40,6 +40,10 @@ class CommitLost(ConnectionError):
     pass
 
 
+class LockTimeout(RuntimeError):
+    """Stand-in for PostgreSQL's lock_not_available when lock_timeout expires."""
+
+
 class FakeDatabase:
     """Committed state, per-role grants (the RLS stand-in), row locks and injectable commit failures."""
 
@@ -49,6 +53,7 @@ class FakeDatabase:
         self.row_locks: defaultdict[Scope, threading.Lock] = defaultdict(threading.Lock)
         self.mutex = threading.Lock()
         self.fail_commit: str | None = None  # "before" drops the commit, "after" applies it then errors
+        self.lock_wait = 5.0  # seconds the fake grants for `lock_timeout` (shortened by tests)
 
     def factory(self, role: str) -> Any:
         return lambda: FakeConnection(self, role)
@@ -71,6 +76,7 @@ class FakeConnection:
         self.memory: dict[Scope, str] = {}
         self.held: list[Scope] = []
         self.wrote = False
+        self.settings: list[str] = []
 
     def __enter__(self) -> Self:
         return self
@@ -84,7 +90,7 @@ class FakeConnection:
             yield
             self._commit()
         finally:
-            self.memory, self.wrote = {}, False
+            self.memory, self.wrote, self.settings = {}, False, []  # SET LOCAL ends with the transaction
             for scope in self.held:
                 self.db.row_locks[scope].release()
             self.held = []
@@ -102,10 +108,15 @@ class FakeConnection:
 
     def _lock(self, scope: Scope) -> None:
         if scope not in self.held:
-            self.db.row_locks[scope].acquire()
+            if not self.db.row_locks[scope].acquire(timeout=self.db.lock_wait):
+                raise LockTimeout("canceling statement due to lock timeout")
             self.held.append(scope)
 
     def execute(self, sql: str, params: tuple[str, ...] = ()) -> FakeCursor:
+        if sql in pf.TIMEOUT_SQL:
+            self.settings.append(sql)
+            return FakeCursor([])
+        assert self.settings == list(pf.TIMEOUT_SQL), "statement before bounded waits were set"
         granted = self.db.grants.get(self.role, [])
         if sql == pf.SCOPE_SQL:
             return FakeCursor([tuple(s) for s in granted])
@@ -219,6 +230,57 @@ def test_sync_rechecks_key_under_lock_after_stale_read(db: FakeDatabase) -> None
     assert execution_feedback.sync(store, REPO, FakeGitHub([workflow_run(7)])) == 0
     memory = pg(db).read()
     assert len(memory.executions) == 1 and [x.hits for x in memory.lessons] == [1]
+
+
+def test_identical_repeat_adds_zero_without_refetch(db: FakeDatabase) -> None:
+    bind(pg(db))
+    assert execution_feedback.sync(pg(db), REPO, FakeGitHub([workflow_run(7, attempt=2)])) == 2
+    gh = FakeGitHub([workflow_run(7, attempt=2)])
+    assert execution_feedback.sync(pg(db), REPO, gh) == 0
+    assert gh.calls == [gh.calls[0]]  # listing only: no past-attempt refetch, no log fetch
+    assert pg(db).read().execution_conflicts == {}
+
+
+@pytest.mark.parametrize(("change", "fields"), [
+    ({"conclusion": "success"}, ["conclusion"]),
+    ({"head_sha": "b" * 40, "path": ".github/workflows/other.yml"}, ["head_sha", "workflow"]),
+])
+@pytest.mark.parametrize("race", [False, True])
+def test_conflicting_duplicate_is_rejected_and_recorded(
+        db: FakeDatabase, change: dict[str, Any], fields: list[str], race: bool) -> None:
+    bind(pg(db))
+    stale = pg(db).read()
+    assert execution_feedback.sync(pg(db), REPO, FakeGitHub([workflow_run(7)])) == 1
+    original = pg(db).read()
+    key = f"{REPO}:7:1"
+    for _ in range(2):  # repeated rejection keeps evidence idempotent
+        store = pg(db)
+        if race:  # the snapshot predates the record, so the conflict surfaces under the row lock
+            store.read = lambda: stale  # type: ignore[method-assign]
+        gh = FakeGitHub([{**workflow_run(7), **change, "updated_at": "2026-02-01T00:00:00Z"}])
+        with pytest.raises(execution_feedback.AttemptConflict, match="7:1"):
+            execution_feedback.sync(store, REPO, gh)
+        assert race or len(gh.calls) == 1  # snapshot path rejects before any log fetch
+        memory = pg(db).read()
+        assert memory.executions == original.executions and memory.lessons == original.lessons
+        assert memory.execution_conflicts == {key: fields}  # field names only, no payload values
+
+
+def test_timestamp_only_difference_is_identical(db: FakeDatabase) -> None:
+    bind(pg(db))
+    execution_feedback.sync(pg(db), REPO, FakeGitHub([workflow_run(7)]))
+    moved = FakeGitHub([{**workflow_run(7), "updated_at": "2026-03-01T00:00:00Z", "path": f"{WORKFLOW}@main"}])
+    assert execution_feedback.sync(pg(db), REPO, moved) == 0
+    assert pg(db).read().execution_conflicts == {}
+
+
+def test_lock_wait_is_bounded_and_fails_closed(db: FakeDatabase) -> None:
+    bind(pg(db))
+    committed = dict(db.memory)
+    db.lock_wait = 0.01
+    with db.row_locks[A], pytest.raises(LockTimeout):  # another transaction holds the row
+        record_trajectory(pg(db), run("blocked"))
+    assert db.memory == committed
 
 
 @pytest.mark.parametrize("mutation", ["replace", "edit_in_place", "delete"])

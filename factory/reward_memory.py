@@ -82,6 +82,8 @@ class RlMemory(BaseModel):
     github_repo: str | None = None
     github_workflow: str | None = None  # only this checked-in workflow may promote lessons or routing
     executions: dict[str, Execution] = Field(default_factory=dict)
+    # attempt key -> names of stable upstream fields that a rejected duplicate payload disagreed on
+    execution_conflicts: dict[str, list[str]] = Field(default_factory=dict)
     trajectories: list[TrajectoryRecord] = Field(default_factory=list)
     lessons: list[ReflexionLesson] = Field(default_factory=list)
 

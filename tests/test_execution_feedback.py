@@ -310,6 +310,30 @@ def test_cli_workspace_binding_checked_before_gh(tmp_path, monkeypatch):
     assert calls == [REPO, REPO] and store.read().github_repo == REPO
 
 
+def test_cli_rl_sync_fails_clearly_on_conflicting_duplicate(tmp_path, monkeypatch, capsys):
+    from factory import cli
+
+    args = ["--base-dir", str(tmp_path), "--repo", "project", "rl-sync", "--github", REPO]
+    store = JsonRewardStore(WorkspaceSpec(repo="project", base_dir=tmp_path))
+    flipped = dict(run(123, 2, "failure"))
+
+    def changed(args: list[str]) -> str:
+        return json.dumps([{"workflow_runs": [flipped]}]) if args == LIST else gh(args)
+
+    fake = {"gh": gh}
+    monkeypatch.setattr(cli.execution_feedback, "sync",
+                        lambda s, repo, real=cli.execution_feedback.sync: real(s, repo, fake["gh"]))
+    assert cli.main(args) == 0
+    before = store.read()
+    fake["gh"] = changed
+    for _ in range(2):
+        assert cli.main(args) == 1
+        assert "123:2 conflicts" in capsys.readouterr().out
+    after = store.read()
+    assert after.executions == before.executions and after.lessons == before.lessons
+    assert after.execution_conflicts == {f"{REPO}:123:2": ["conclusion"]}
+
+
 def test_missing_logs_preserve_failure_and_later_success(store):
     def expired(args):
         if args == LOG:
