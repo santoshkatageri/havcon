@@ -189,7 +189,11 @@ def run_slice(spec: SliceSpec, wm: WorktreeMap, store: RewardStore, cfg: RunConf
     ci1, rtie1 = first or (False, False)
     escalated = verdict is None or verdict.status != "PASS"
     out.reward = compute_reward(ci1, rtie1, loc_delta, len(blockers), out.tokens, escalated=escalated)
+    if out.status == "failed":
+        out.reward = min(out.reward, -0.5)
+        blockers.append(Finding(vector="gitops", path="*", message="Verify the ship gate, push and PR result before retrying."))
     record_trajectory(store, TrajectoryRecord(
+        verified_head_sha=verdict.verified_head_sha if verdict else None, outcome=out.status,
         slice_id=spec.slice_id, builder=cfg.builder, enforcer=cfg.enforcer, context=spec.owned_paths[0].split("/")[0],
         owned_paths=record.owned_paths, reward=out.reward, rtie_rounds=verdict.round if verdict else 0,
         blockers=blockers, tokens_used=out.tokens, usd=out.usd, pr_url=out.pr_url))

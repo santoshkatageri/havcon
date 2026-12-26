@@ -46,6 +46,8 @@ class TrajectoryRecord(BaseModel):
     slice_id: str
     builder: str
     enforcer: str
+    verified_head_sha: str | None = None
+    outcome: str | None = None
     context: str = "default"  # contextual-bandit key, e.g. top-level owned dir
     owned_paths: list[str]
     reward: float = Field(ge=-1.0, le=1.0)
@@ -65,7 +67,21 @@ class ReflexionLesson(BaseModel):
     last_seen: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class Execution(BaseModel):
+    head_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    workflow: str
+    pr_url: str | None = None
+    conclusion: str
+    reward: int = Field(ge=-1, le=1)
+    completed_at: datetime
+    lesson: str | None = None
+    trusted: bool = False  # produced by the configured workflow; legacy records stay audit-only
+
+
 class RlMemory(BaseModel):
+    github_repo: str | None = None
+    github_workflow: str | None = None  # only this checked-in workflow may promote lessons or routing
+    executions: dict[str, Execution] = Field(default_factory=dict)
     trajectories: list[TrajectoryRecord] = Field(default_factory=list)
     lessons: list[ReflexionLesson] = Field(default_factory=list)
 
@@ -104,13 +120,17 @@ def record_trajectory(store: RewardStore, record: TrajectoryRecord) -> Trajector
         memory.trajectories.append(record)
         rules = dict.fromkeys(f"[{f.vector}] {f.message}" for f in record.blockers)  # once per run
         for rule in rules if record.reward < 0 else []:
-            match = next((x for x in memory.lessons if x.rule == rule and x.owned_paths == record.owned_paths), None)
-            if match:
-                match.hits, match.last_seen = match.hits + 1, record.recorded_at
-            else:
-                memory.lessons.append(ReflexionLesson(rule=rule, owned_paths=record.owned_paths,
-                                                      source_slice=record.slice_id, last_seen=record.recorded_at))
+            reinforce(memory, rule, record.owned_paths, record.slice_id, record.recorded_at)
     return record
+
+
+def reinforce(memory: RlMemory, rule: str, paths: list[str], source: str, when: datetime) -> None:
+    match = next((x for x in memory.lessons if x.rule == rule and x.owned_paths == paths), None)
+    if match:
+        match.hits += 1
+        match.last_seen = max(match.last_seen, when)
+    else:
+        memory.lessons.append(ReflexionLesson(rule=rule, owned_paths=paths, source_slice=source, last_seen=when))
 
 
 def top_lessons(store: RewardStore, owned_paths: Sequence[str], limit: int = 3) -> list[ReflexionLesson]:
@@ -118,6 +138,20 @@ def top_lessons(store: RewardStore, owned_paths: Sequence[str], limit: int = 3) 
     relevant = [x for x in store.read().lessons if any(paths_overlap(a, b) for a in owned_paths for b in x.owned_paths)]
     relevant.sort(key=lambda x: (-x.hits, -x.last_seen.timestamp(), x.rule))
     return relevant[:limit]
+
+
+def routing_rewards(memory: RlMemory) -> dict[str, float]:
+    """Blend local evidence with mean CI reward only for the same PR and exact commit."""
+    signals: dict[tuple[str, str], list[int]] = {}
+    for event in memory.executions.values():
+        if event.trusted and event.pr_url and event.reward:
+            signals.setdefault((event.pr_url, event.head_sha), []).append(event.reward)
+    return {f"{url}@{sha}": sum(values) / len(values) for (url, sha), values in signals.items()}
+
+
+def effective_reward(record: TrajectoryRecord, signals: dict[str, float]) -> float:
+    ci = signals.get(f"{record.pr_url}@{record.verified_head_sha}")
+    return record.reward if ci is None else (record.reward + ci) / 2
 
 
 def recommend_pair(
@@ -131,12 +165,13 @@ def recommend_pair(
         return (rng or random.Random()).choice(list(candidates))
     runs = [t for t in memory.trajectories if context is None or t.context == context] or memory.trajectories
     total = max(len(runs), 1)
+    signals = routing_rewards(memory)
 
     def score(pair: tuple[str, str]) -> float:
         mine = [t for t in runs if (t.builder, t.enforcer) == pair]
         if not mine:
             return math.inf
-        reward = sum(t.reward for t in mine) / len(mine)
+        reward = sum(effective_reward(t, signals) for t in mine) / len(mine)
         per_token = reward / max(sum(t.tokens_used for t in mine) / len(mine) / 100_000, 0.1)
         return per_token + exploration * math.sqrt(math.log(total) / len(mine))
 
