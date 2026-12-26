@@ -1,6 +1,6 @@
 # 04 · Sleepytoken development queue
 
-Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline, runner, delegate and view are done. Feedback is the only queued slice. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Finish and verify feedback before considering any later work.
+Only these 14 Havcon core slices are in scope. Replay, evidence, decision, grant, timeline, runner, delegate, view and feedback are done; feedback merged in PR #38 at 52e4850f580cc3a6c96ec019b3807a89a8197e42. Storage is the only queued slice, authorized for offline work only against the [PostgreSQL feedback contract](feedback-postgres.md) merged in PR #37. All remaining slices stay blocked. Release one slice at a time using the [runbook](08-sleepytoken.md). The file order is a proposed review sequence. It does not override dependencies or authorize execution. Storage cannot be promoted until a supervised disposable PostgreSQL integration run and a verified restore pass. Finish and verify storage before considering any later work.
 
 Use Claude Code to build and Codex CLI for independent read-only review. Target 200–400 changed lines per slice. Follow [program design](03-program-design.md). Keep fixtures synthetic and local. Operations, infrastructure, deployments and the AWS pilot remain out of scope.
 
@@ -62,14 +62,16 @@ Use Claude Code to build and Codex CLI for independent read-only review. Target 
 ### feedback: Reconcile the existing Stage 7 candidate
 - owned_paths: factory/execution_feedback.py, factory/reward_memory.py, factory/cli.py, factory/run.py, tests/test_execution_feedback.py
 - depends_on: replay
-- status: queued
+- status: done
 - goal: After reconciliation, reuse the reviewed Stage 7 implementation where available. Verify that each workflow attempt is counted once, untrusted log content stays out of prompts, and only the same PR and exact commit affect harness selection. Use offline fixtures and retain existing memory formats. Run python -m pytest -q tests/test_execution_feedback.py.
 - Acceptance: `python -m pytest -q tests/test_execution_feedback.py`. Reimport creates zero duplicates. Only an exact PR and SHA can influence the recorded harness pair.
 
 ### storage: Recover memory from PostgreSQL
 - owned_paths: factory/postgres_feedback.py, tests/test_postgres_feedback.py
 - depends_on: feedback
-- status: blocked
+- status: queued
+- contract: [docs/feedback-postgres.md](feedback-postgres.md)
+- authorization: offline work only. Promotion requires a supervised integration run against a disposable PostgreSQL database and a verified restore.
 - goal: Use the approved RewardStore contract, transaction rollback and project isolation. Exercise concurrent updates and replay in a deterministic fake. Supply a separately marked integration test for an isolated PostgreSQL database and require a verified restore before promotion. No database provisioning or migration. Run python -m pytest -q tests/test_postgres_feedback.py.
 - Acceptance: `python -m pytest -q tests/test_postgres_feedback.py`. Two clients update concurrently without losing records. A failed import rolls back and a fresh checkout reads the same counts.
 
